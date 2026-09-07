@@ -148,10 +148,11 @@ namespace ID
                 {
                     ShadowParam& param = shadow_pass->get_camera().get_config().param;
                     ImGui::SetNextItemWidth(360.0f);
-                    ImGui::DragFloat("Depth Bias", &param.bias, 0.0001f, 0.0f, 0.01f, "%.5f");
+                    ImGui::DragFloat("Depth Bias (texels)", &param.bias, 0.1f, 0.0f, 8.0f, "%.2f");
                     ImGui::SetNextItemWidth(360.0f);
                     ImGui::DragFloat("Normal Bias", &param.normal_bias, 0.001f, 0.0f, 0.5f, "%.4f");
-                    ImGui::TextDisabled("effective bias = Depth Bias x clamp(1/N.L, 1, 10) (slope-scaled)");
+                    ImGui::TextDisabled("depth bias = param x texel_world x clamp(1/N.L,1,10) / depth_range");
+                    ImGui::TextDisabled("normal bias = receive-side offset along surface normal (world units)");
                 }
             }
 

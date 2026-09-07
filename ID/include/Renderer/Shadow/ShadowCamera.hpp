@@ -16,6 +16,8 @@ namespace ID
         Mat4 proj = Math::get_identity_mat4();         // 光源投影矩阵
         float far_bound = 0.0f;                        // 本层视锥远边界（视空间距离，正数；shader 选层用）
         float bias_scale = 1.0f;                       // 本层 AABB 宽度 / 层 0 宽度
+        float ortho_width = 0.0f;                      // 本层正交宽度（世界单位；texel 世界尺寸 = 宽度 / map_size）
+        float depth_range = 1.0f;                      // 本层正交深度范围 far - near（bias 世界空间→归一化换算用）
     };
 
     class ShadowCamera

@@ -31,8 +31,8 @@ namespace ID
     struct ShadowParam
     {
         ShadowQuality quality = ShadowQuality::High;    // 阴影质量
-        float         bias = 0.0015f;                  // 阴影偏移（防止自阴影）
-        float         normal_bias = 0.02f;             // 法线偏移（防止自阴影）
+        float         bias = 2.0f;                      // 深度偏移（texel 数单位：× 本层 texel 世界尺寸 × slope 后换算归一化深度）
+        float         normal_bias = 0.02f;              // 法线偏移（世界单位；接收端沿法线抬离表面，防自阴影）
     };
 
     template<LightType LType>

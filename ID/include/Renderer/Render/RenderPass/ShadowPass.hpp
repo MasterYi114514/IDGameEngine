@@ -71,8 +71,9 @@ namespace ID
         // 本帧计算结果（写回 ctx）
         Mat4 m_light_view_proj = Math::get_identity_mat4();
 
-        // 当前层 bias 缩放（texel 尺寸维度；逐层渲染时由 execute 设置，draw_depth_batch 消费）
-        float m_layer_bias_scale = 1.0f;
+        // 层 0 texel 世界尺寸与深度范围（接收端 depth/normal bias 换算基准，execute 填充）
+        float m_shadow_texel_world0 = 0.0f;
+        float m_shadow_depth_range0 = 1.0f;
 
         // Pipeline 缓存
         std::unordered_map<uint64_t, PipelineID> m_pipeline_cache;

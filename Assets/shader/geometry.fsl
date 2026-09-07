@@ -7,7 +7,7 @@
 //    u_shadow_map     (slot 1) : ShadowPass 深度 array raw（NEAREST，PCSS blocker search）
 //    u_shadow_map_cmp (slot 2) : 同纹理 cmp（LINEAR + REF_TO_TEXTURE，硬件 PCF）
 //  阴影参数全部收于 ShadowBlock UBO（std140, binding 0），ShadowPass 每帧一次上传：
-//    u_light_space_mvps[4] / u_cascade_splits / u_cascade_bias_scales / u_shadow_params / u_shadow_misc
+//    u_light_space_mvps[4] / u_cascade_splits / u_cascade_bias_scales / u_shadow_params / u_shadow_misc / u_shadow_world
 //  CSM 选层：pick_cascade 按视空间距离与 u_cascade_splits 比较（详见函数注释）。
 //  光源上限 MAX_LIGHTS = 8（延迟为 32），与 RenderPass.cpp 的常量一一对应。
 // ============================================================================
@@ -34,14 +34,15 @@ uniform sampler2DArrayShadow u_shadow_map_cmp;  // 同纹理 cmp 槽（slot 2；
 uniform mat4  u_view;                   // 主相机 view（CSM 选层用；前向由 set_frame_uniforms 设置）
 
 // 阴影数据块（std140 UBO，binding = 0；ShadowPass 每帧一次 glBufferSubData 上传）
-// std140 布局：mat4[4] = 256B（0~255）+ vec4 × 4 = 64B（256~319），共 320B，与 C++ ShadowBlockGPU 一一对应
+// std140 布局：mat4[4] = 256B（0~255）+ vec4 × 5 = 80B（256~335），共 336B，与 C++ ShadowBlockGPU 一一对应
 layout(std140, binding = 0) uniform ShadowBlock
 {
     mat4 u_light_space_mvps[4];   // 各层光源 VP（64B × 4）
     vec4 u_cascade_splits;        // xyzw = 层 0~3 远边界（视空间距离，正数；语义与 C++ ShadowBlockGPU 注释互引）
     vec4 u_cascade_bias_scales;   // xyzw = 层 0~3 bias 缩放（texel 尺寸维度）
     vec4 u_shadow_params;         // x = cascade_count, y = pcf_radius, z = filter, w = light_size
-    vec4 u_shadow_misc;           // x = bias, y = light_index, z = enabled, w = 未用
+    vec4 u_shadow_misc;           // x = bias（texel 数单位）, y = light_index, z = enabled, w = 未用
+    vec4 u_shadow_world;          // x = normal_bias（世界单位）, y = texel_world0, z = depth_range0, w = 未用
 };
 
 // 光照模型选择
@@ -211,16 +212,20 @@ float sample_cmp(int layer, vec2 uv, float ref)
 /**
 *   计算硬阴影的阴影系数
 */
-float compute_shadow_hard(vec3 world_pos, float slope_bias)
+float compute_shadow_hard(vec3 world_pos, vec3 normal, float slope_bias)
 {
     if (int(u_shadow_misc.z) == 0) return 1.0;   // u_shadow_misc.z = shadow_enabled
 
     int layer = pick_cascade(world_pos);
 
-    // bias 双维缩放：slope× texel 尺寸
-    float layer_bias = slope_bias * u_cascade_bias_scales[layer];
+    // depth bias 换算：bias 参数（texel 数）× 本层 texel 世界尺寸 / 层 0 深度范围 → 归一化深度
+    float layer_bias = slope_bias * u_shadow_world.y / u_shadow_world.z * u_cascade_bias_scales[layer];
 
-    vec4 sc = u_light_space_mvps[layer] * vec4(world_pos, 1.0);
+    // 接收端法线偏移：沿表面法线抬离表面再投影（旧实现在 depth pass 顶点上偏移，
+    // 相邻面各自外推会在棱处拉缝 → 棱投影漏光，已废弃）
+    vec3 biased_pos = world_pos + normal * (u_shadow_world.x * u_cascade_bias_scales[layer]);
+
+    vec4 sc = u_light_space_mvps[layer] * vec4(biased_pos, 1.0);
     vec3 proj = sc.xyz * 0.5 + 0.5;
     proj.z -= layer_bias;
     if (proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0
@@ -232,16 +237,19 @@ float compute_shadow_hard(vec3 world_pos, float slope_bias)
 }
 
 // PCF：方形网格
-float compute_shadow_pcf(vec3 world_pos, float slope_bias)
+float compute_shadow_pcf(vec3 world_pos, vec3 normal, float slope_bias)
 {
     if (int(u_shadow_misc.z) == 0) return 1.0;   // u_shadow_misc.z = shadow_enabled
 
     int layer = pick_cascade(world_pos);
 
-    // bias 双维缩放
-    float layer_bias = slope_bias * u_cascade_bias_scales[layer];
+    // depth bias 换算（同 Hard）
+    float layer_bias = slope_bias * u_shadow_world.y / u_shadow_world.z * u_cascade_bias_scales[layer];
 
-    vec4 sc = u_light_space_mvps[layer] * vec4(world_pos, 1.0);
+    // 接收端法线偏移（同 Hard）
+    vec3 biased_pos = world_pos + normal * (u_shadow_world.x * u_cascade_bias_scales[layer]);
+
+    vec4 sc = u_light_space_mvps[layer] * vec4(biased_pos, 1.0);
     vec3 proj = sc.xyz * 0.5 + 0.5;
     proj.z -= layer_bias;
     if (proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0
@@ -271,16 +279,19 @@ float compute_shadow_pcf(vec3 world_pos, float slope_bias)
 
 // PCSS：blocker search（Poisson 16 点 + IGN 旋转） -> 半影宽度 -> Poisson PCF
 // blocker search 与半影滤波都在同一层内进行（不跨层搜索）
-float compute_shadow_pcss(vec3 world_pos, float slope_bias)
+float compute_shadow_pcss(vec3 world_pos, vec3 normal, float slope_bias)
 {
     if (int(u_shadow_misc.z) == 0) return 1.0;   // u_shadow_misc.z = shadow_enabled
 
     int layer = pick_cascade(world_pos);
 
-    // bias 双维缩放
-    float layer_bias = slope_bias * u_cascade_bias_scales[layer];
+    // depth bias 换算（同 Hard）
+    float layer_bias = slope_bias * u_shadow_world.y / u_shadow_world.z * u_cascade_bias_scales[layer];
 
-    vec4 sc = u_light_space_mvps[layer] * vec4(world_pos, 1.0);
+    // 接收端法线偏移（同 Hard）
+    vec3 biased_pos = world_pos + normal * (u_shadow_world.x * u_cascade_bias_scales[layer]);
+
+    vec4 sc = u_light_space_mvps[layer] * vec4(biased_pos, 1.0);
     vec3 proj = sc.xyz * 0.5 + 0.5;
     proj.z -= layer_bias;
     if (proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0
@@ -339,7 +350,7 @@ void main()
     int   shadow_filter      = int(u_shadow_params.z);   // 0 = Hard, 1 = PCF, 2 = PCSS
     int   shadow_light_index = int(u_shadow_misc.y);     // 主方向光下标（-1 = 无阴影）
     int   shadow_enabled     = int(u_shadow_misc.z);     // 0 = 本帧无阴影
-    float shadow_bias        = u_shadow_misc.x;          // 深度偏移（防自阴影）
+    float shadow_bias        = u_shadow_misc.x;          // 深度偏移参数（texel 数单位；换算见 compute_shadow_*）
 
     // u_ambient 也为 sRGB 输入，先线性化
     vec3 ambient = calc_ambient(u_ambient_strength, pow(u_ambient, vec3(2.2))) * base_color;
@@ -388,15 +399,15 @@ void main()
 
             if(shadow_filter == 0)
             {
-                shadow = compute_shadow_hard(v_world_pos, slope_bias);
+                shadow = compute_shadow_hard(v_world_pos, N, slope_bias);
             }
             else if(shadow_filter == 1)
             {
-                shadow = compute_shadow_pcf(v_world_pos, slope_bias);
+                shadow = compute_shadow_pcf(v_world_pos, N, slope_bias);
             }
             else
             {
-                shadow = compute_shadow_pcss(v_world_pos, slope_bias);
+                shadow = compute_shadow_pcss(v_world_pos, N, slope_bias);
             }
         }
 

@@ -11,15 +11,15 @@
                     ],
                     "m_pose": {
                         "ori(Quat)": [
-                            0.037621986120939255,
-                            0.41299498081207275,
-                            0.51787501573562622,
-                            0.74821466207504272
+                            0.037565838545560837,
+                            0.41303512454032898,
+                            0.51784354448318481,
+                            0.74821710586547852
                         ],
                         "position": [
-                            0.0,
-                            5.0,
-                            0.0
+                            7.3513211873432738e-07,
+                            3.3900239060358217e-08,
+                            2.8438194931368344e-05
                         ]
                     },
                     "is_active": true,
@@ -359,6 +359,77 @@
             ],
             "is_active": true,
             "name": "l3"
+        },
+        {
+            "children": [],
+            "components": [
+                {
+                    "m_scale": [
+                        1.0,
+                        1.0,
+                        1.0
+                    ],
+                    "m_pose": {
+                        "ori(Quat)": [
+                            0.0,
+                            0.0,
+                            0.0,
+                            1.0
+                        ],
+                        "position": [
+                            0.0,
+                            0.5,
+                            3.0
+                        ]
+                    },
+                    "is_active": true,
+                    "type": "TransformComponent"
+                },
+                {
+                    "model": {
+                        "local_transform": [
+                            1.0,
+                            0.0,
+                            0.0,
+                            0.0,
+                            0.0,
+                            1.0,
+                            0.0,
+                            0.0,
+                            0.0,
+                            0.0,
+                            1.0,
+                            0.0,
+                            0.0,
+                            0.0,
+                            0.0,
+                            1.0
+                        ],
+                        "material": {
+                            "param_overrides": {},
+                            "texture_overrides": {
+                                "texture_sampler": {
+                                    "slot": 0,
+                                    "tex_path": "../Assets/texture/2.png"
+                                }
+                            },
+                            "parent_name": "geoMaterial"
+                        },
+                        "mesh": {
+                            "info": {
+                                "texture_path": "",
+                                "submesh_index": 1,
+                                "file_path": "../Assets/mesh/test.obj"
+                            },
+                            "source_type": "File"
+                        }
+                    },
+                    "is_active": true,
+                    "type": "MeshRendererComponent"
+                }
+            ],
+            "is_active": true,
+            "name": "loadedMesh"
         }
     ],
     "name": "Test",

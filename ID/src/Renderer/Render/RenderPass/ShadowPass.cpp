@@ -15,21 +15,23 @@ namespace ID
 {
     // ShadowBlockGPU — 与 shader 端 ShadowBlock（std140, binding 0）一一对应，勿改顺序
     // 矩阵用 Array<float,16> 存储
-    // 布局：mat4[4] = 256B（0~255）+ vec4 × 4 = 64B（256~319），共 320B
+    // 布局：mat4[4] = 256B（0~255）+ vec4 × 5 = 80B（256~335），共 336B
     struct ShadowBlockGPU
     {
         Array<float, 16> light_space_mvps[MAX_CASCADES];   // 各层光源 VP（列优先，64B × 4）
         Vec4  cascade_splits;                       // xyzw = 层 0~3 远边界（视空间距离，正数）
         Vec4  cascade_bias_scales;                  // xyzw = 层 0~3（texel 尺寸维度）
         Vec4  shadow_params;                        // x = count, y = pcf_radius, z = filter, w = light_size
-        Vec4  misc;                                 // x = bias, y = light_index, z = enabled, w = pad
+        Vec4  misc;                                 // x = bias（texel 数）, y = light_index, z = enabled, w = pad
+        Vec4  shadow_world;                         // x = normal_bias（世界单位）, y = texel_world0, z = depth_range0, w = pad
     };
     static_assert(sizeof(Vec4) == 16, "Vec4 必须为 16B（glm::vec4），std140 vec4 对齐前提");
     static_assert(offsetof(ShadowBlockGPU, cascade_splits)      == 256, "ShadowBlockGPU 布局不符 std140（mat4[4] 占 256B）");
     static_assert(offsetof(ShadowBlockGPU, cascade_bias_scales) == 272, "ShadowBlockGPU 布局不符 std140（vec4 16B 对齐）");
     static_assert(offsetof(ShadowBlockGPU, shadow_params)       == 288, "ShadowBlockGPU 布局不符 std140");
     static_assert(offsetof(ShadowBlockGPU, misc)                == 304, "ShadowBlockGPU 布局不符 std140");
-    static_assert(sizeof(ShadowBlockGPU)                        == 320, "ShadowBlockGPU 布局不符 std140（共 320B）");
+    static_assert(offsetof(ShadowBlockGPU, shadow_world)        == 320, "ShadowBlockGPU 布局不符 std140（vec4 16B 对齐）");
+    static_assert(sizeof(ShadowBlockGPU)                        == 336, "ShadowBlockGPU 布局不符 std140（共 336B）");
 
     ShadowPass::ShadowPass()
         : RenderPass("ShadowPass")
@@ -167,7 +169,8 @@ namespace ID
 
         IDRCmd::set_param(pipeline, "u_light_view_proj", m_light_view_proj);
         IDRCmd::set_param(pipeline, "u_model", entry.world_transform);
-        IDRCmd::set_param(pipeline, "u_normal_bias", m_shadow_camera.get_config().param.normal_bias);
+        // 注：防自阴影的 normal bias / depth bias 均在接收端 shader 应用；
+        // 曾在此向 depth.vsl 传 u_normal_bias 做顶点级偏移，棱处拉缝漏光，已废弃
         IDRCmd::draw_indexed(pipeline, mesh.get_vb(), mesh.get_ib());
 
         ID_RS_INC_DRAW_CALLS(ctx);
@@ -263,8 +266,12 @@ namespace ID
 
             // draw_depth_batch 内 set_param u_light_view_proj = m_light_view_proj
             m_light_view_proj = sv.view_proj;
-            // normal_bias 逐层缩放：远层 texel 世界尺寸更大，法线偏移量需等比放大（depth.vsl 无改动）
-            m_layer_bias_scale = sv.bias_scale;
+            // 层 0 尺寸基准（接收端 bias 换算用：texel 世界尺寸 = 正交宽度 / map_size）
+            if (layer == 0)
+            {
+                m_shadow_texel_world0 = sv.ortho_width / static_cast<float>(map_size);
+                m_shadow_depth_range0 = sv.depth_range;
+            }
             for (const ModelSE& entry : ctx.opaque_batches)
             {
                 draw_depth_batch(ctx, entry);
@@ -320,6 +327,10 @@ namespace ID
             block.misc = Vec4(ctx.shadow_bias,
                 static_cast<float>(ctx.shadow_light_index),
                 1.0f, 0.0f);
+            // 接收端世界空间换算参数：normal_bias 为世界单位；texel/深度范围为层 0 基准，
+            // 远层按 u_cascade_bias_scales 缩放（depth_range 用层 0 值近似，远层略偏保守安全）
+            block.shadow_world = Vec4(m_shadow_camera.get_config().param.normal_bias,
+                m_shadow_texel_world0, m_shadow_depth_range0, 0.0f);
         }
         else
         {

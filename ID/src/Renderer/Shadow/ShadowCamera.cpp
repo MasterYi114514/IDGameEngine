@@ -63,6 +63,8 @@ namespace ID
             sv.view_proj = sv.proj * sv.view;
             sv.far_bound = 0.0f;   // 单级联不选层（shader 端 u_cascade_count <= 1 时固定层 0）
             sv.bias_scale = 1.0f;  // 单级联无 texel 尺寸维度缩放（并复位层 0 缓存，防 CSM 关闭后残留）
+            sv.ortho_width = m_config.ortho_extent * 2.0f;             // 正交宽度 = 2 × extent（texel 换算用）
+            sv.depth_range = m_config.far_plane - m_config.near_plane; // 深度范围（bias 归一化换算用）
             m_layer0_extent = 0.0f;
 
             return sv;
@@ -162,6 +164,8 @@ namespace ID
         sv.view_proj = sv.proj * sv.view;
         sv.far_bound = layer_far;   // 视空间距离（正数），shader 选层用（u_cascade_splits）
         sv.bias_scale = bias_scale; // texel 尺寸维度 bias 缩放（Step 8.5）
+        sv.ortho_width = aabb_width;             // 本层 AABB 宽度（texel 世界尺寸换算用）
+        sv.depth_range = proj_far - proj_near;   // 本层正交深度范围（bias 归一化换算用）
 
         return sv;
     }

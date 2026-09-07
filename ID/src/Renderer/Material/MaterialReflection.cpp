@@ -18,7 +18,7 @@ namespace
         "u_light_view_proj",
         "u_shadow_map", "u_shadow_map_cmp",
         "u_lighting_model", "u_metallic", "u_roughness",
-        "u_normal_bias", "u_texel_size",
+        "u_texel_size",
         "u_sun_dir", "u_sun_intensity",
         "u_use_cubemap", "u_cubemap", "u_top_color", "u_horizon_color", "u_bottom_color",
         "u_input", "u_mode", "u_tone_mapping", "u_gamma", "u_threshold",

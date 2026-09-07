@@ -6,12 +6,13 @@ layout(location = 2) in vec3 aNormal;
 
 uniform mat4 u_light_view_proj;     // 光源视角 VP 矩阵（正交）
 uniform mat4 u_model;               // 物体世界矩阵
-uniform float u_normal_bias;        // 法线偏移（沿法线向光源靠近，缓解自阴影）
 
+// 注：防自阴影的 normal bias / depth bias 均在接收端应用
+//     （geometry.fsl / deferred_lighting.fsl 的 compute_shadow_* 内）。
+//     曾在此对 caster 顶点沿法线偏移（world_pos += N * normal_bias），但相邻面法线
+//     不同，各自外推后棱线处会拉出缝隙，shadow map 中缝隙为背景深度 → 立方体棱的
+//     投影处漏光，已废弃。
 void main()
 {
-    vec3 world_pos    = (u_model * vec4(aPos, 1.0)).xyz;
-    vec3 world_normal = normalize(mat3(u_model) * aNormal);
-    world_pos += world_normal * u_normal_bias;                  // 沿法线偏移，消除自阴影空缺
-    gl_Position = u_light_view_proj * vec4(world_pos, 1.0);
+    gl_Position = u_light_view_proj * u_model * vec4(aPos, 1.0);
 }
