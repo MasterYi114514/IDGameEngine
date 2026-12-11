@@ -1,0 +1,10 @@
+{
+    "task": "T145-TASK-1",
+    "type": "modify",
+    "note": "damage-formula",
+    "expected": "",
+    "prerequisites": [],
+    "dedupe_key": "t145/modify/damage-formula",
+    "description": "维护侧发现 damage-formula 缺少暴击倍率说明，需要在补完补丁后重新提交；依据 raw/gdd/combat.md 的 4.2 节。",
+    "source": "maintenance"
+}

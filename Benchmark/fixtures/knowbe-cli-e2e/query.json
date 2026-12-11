@@ -1,0 +1,13 @@
+{
+    "query_kind": "retrieval_strategy",
+    "id": "T145-QUERY-1",
+    "title": "伤害相关检索入口",
+    "summary": "问伤害公式先看 damage-formula 的基础结算块",
+    "body": "检索词：伤害、取整、倍率；入口：note damage-formula。",
+    "refs": [
+        {
+            "kind": "note",
+            "id": "damage-formula"
+        }
+    ]
+}

@@ -52,7 +52,7 @@ namespace ID::Generate
         };
 
         /**
-         *  `set(...)` 的一行。四份模型里的变量都不是 CACHE 变量，因此不写 `CACHE STRING` 段；
+         *  `set(...)` 的一行。本表四份模型里的变量都不是 CACHE 变量，因此不写 `CACHE STRING` 段；
          *  取值按保留展开的引号渲染，`${...}` 因此仍会展开。
          */
         struct VariableRow
@@ -126,7 +126,9 @@ namespace ID::Generate
             std::string_view                  trailing_command      = {};                          // 第 13 项末尾的多行原文
         };
 
-        // ---------- IDPlugin：四个文件的聚合目录，只建模 INTERFACE 目标与三条 add_subdirectory ----------
+        // ---------- IDPlugin：本表建模的四份文件之一（另三份为 IDJson、IDLog、IDWindow），只建模 INTERFACE 目标；
+        // add_subdirectory 登记四条（IDLog、IDJson、IDWindow、IDMath）；IDMath 的构建清单由 `cmake-developer` 手写维护、
+        // 不在本表生成集合内 ----------
 
         constexpr OptionRow kIdPluginOptions[]
         {
@@ -145,8 +147,10 @@ namespace ID::Generate
             IncludeRow{CMake::Scope::Interface, "${CMAKE_CURRENT_SOURCE_DIR}/Common", false},
         };
 
-        // 子目录的 CMakeLists 由各自的表行建模，这里只登记第 13 项的 add_subdirectory，顺序与手写文件一致
-        constexpr std::string_view kIdPluginSubdirectories[]{"IDLog", "IDJson", "IDWindow"};
+        // 子目录的 CMakeLists 由各自的表行建模（IDMath 的构建清单由 `cmake-developer` 手写维护、不在本表生成集合内），
+        // 这里只登记第 13 项的 add_subdirectory；登记顺序按依赖方向排列：
+        // `IDLog` 先接入，链接它的 `IDJson` 与 `IDWindow` 排在其后
+        constexpr std::string_view kIdPluginSubdirectories[]{"IDLog", "IDJson", "IDWindow", "IDMath"};
 
         // ---------- IDJson：固定静态库 + 日志桥开关的两个条件宏与一个条件链接 ----------
 

@@ -31,7 +31,7 @@
  *  `ID` 的命令行入口：只做参数解析、按固定顺序调用生成层与落盘层、把结果映射成退出码。
  *
  *  当前唯一的命令族是 `ID cmake self [--root <工程根>] [--check]`：按 `generate/SelfCmake` 的数据表
- *  产出 `IDPlugin` 下四份 `CMakeLists.txt`。顺序固定为「构造模型 → validate → 逐文件比较或落盘」，
+ *  产出本表建模的四份 `CMakeLists.txt`。顺序固定为「构造模型 → validate → 逐文件比较或落盘」，
  *  校验失败时不产出文本、不写任何文件（CMake 封装计划书 §5.9）。
  *
  *  退出码是脚本判断成败的唯一依据（`id-kernel` 第 10 节）：0 成功、1 校验失败或 `--check` 有不一致、

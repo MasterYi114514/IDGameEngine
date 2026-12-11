@@ -1,0 +1,10 @@
+{
+    "task": "T145-TASK-2",
+    "type": "add",
+    "note": "crit-rate",
+    "prerequisites": [],
+    "dedupe_key": "t145/add/crit-rate",
+    "description": "新增《暴击率》note；本条故意带上 status 字段，用于核对服务是否拒绝客户端自填状态。",
+    "source": "maintenance",
+    "status": "pending"
+}

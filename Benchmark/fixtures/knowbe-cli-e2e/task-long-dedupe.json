@@ -1,0 +1,9 @@
+{
+    "task": "T145-TASK-3",
+    "type": "add",
+    "note": "crit-damage",
+    "prerequisites": [],
+    "dedupe_key": "t145/add/crit-damage/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "description": "新增《暴击伤害》note；dedupe_key 故意超过 256 字节，用于核对文件形态是否按 §9.2 的上限拒绝。",
+    "source": "maintenance"
+}

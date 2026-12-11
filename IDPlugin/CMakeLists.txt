@@ -17,3 +17,4 @@ target_include_directories(IDCommonHeaders
 add_subdirectory(IDLog)
 add_subdirectory(IDJson)
 add_subdirectory(IDWindow)
+add_subdirectory(IDMath)

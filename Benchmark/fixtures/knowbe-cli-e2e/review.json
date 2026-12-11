@@ -1,0 +1,13 @@
+{
+    "reviewer": "T145-maintainer",
+    "reason": "复核 damage-formula 当前版本是否仍支撑基础结算结论",
+    "targets": [
+        {
+            "target_kind": "note",
+            "target": "damage-formula",
+            "previous_seen": "",
+            "current_seen": "",
+            "conclusion": ""
+        }
+    ]
+}

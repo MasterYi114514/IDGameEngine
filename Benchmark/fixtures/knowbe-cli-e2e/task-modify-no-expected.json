@@ -1,0 +1,9 @@
+{
+    "task": "T145-TASK-4",
+    "type": "modify",
+    "note": "hit-rate",
+    "prerequisites": [],
+    "dedupe_key": "t145/modify/hit-rate",
+    "description": "修改《命中判定》的距离修正表；本条故意省略 expected，用于核对 modify 的必填校验。",
+    "source": "maintenance"
+}

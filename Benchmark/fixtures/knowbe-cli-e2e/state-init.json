@@ -1,0 +1,24 @@
+{
+    "directories": [
+        {
+            "path": "",
+            "title": "T145 临时知识库",
+            "summary": "维护侧 LLM 端到端测试用的临时知识库",
+            "children": ["combat"]
+        },
+        {
+            "path": "combat",
+            "title": "战斗系统",
+            "summary": "战斗相关规则与数值",
+            "children": []
+        }
+    ],
+    "sources": [
+        {
+            "source": "src_gdd",
+            "type": "gdd",
+            "authority": "primary",
+            "path": "raw/gdd/combat.md"
+        }
+    ]
+}

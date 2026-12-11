@@ -1,0 +1,36 @@
+{
+    "directories": [
+        {
+            "path": "",
+            "title": "T145 临时知识库（更新后）",
+            "summary": "维护侧 LLM 端到端测试用的临时知识库",
+            "children": ["combat"]
+        },
+        {
+            "path": "combat",
+            "title": "战斗系统",
+            "summary": "战斗相关规则与数值",
+            "children": ["combat/numeric"]
+        },
+        {
+            "path": "combat/numeric",
+            "title": "战斗数值",
+            "summary": "伤害、命中与取整的具体取值",
+            "children": []
+        }
+    ],
+    "sources": [
+        {
+            "source": "src_gdd",
+            "type": "gdd",
+            "authority": "primary",
+            "path": "raw/gdd/combat.md"
+        },
+        {
+            "source": "src_notes",
+            "type": "meeting",
+            "authority": "secondary",
+            "path": "raw/notes/meeting.md"
+        }
+    ]
+}

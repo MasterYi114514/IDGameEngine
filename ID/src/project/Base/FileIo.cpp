@@ -71,6 +71,35 @@ namespace ID::Project
             return error == std::errc::no_such_file_or_directory || error == std::errc::not_a_directory;
         }
 
+        // 文件时钟转 Unix 秒：C++20 标准的换算形态是 `file_clock::to_utc` + `clock_cast`（MSVC STL 提供），
+        // libstdc++ 至今只有扩展 `to_sys`（没有 `to_utc`，也不支持 `file_clock` 的 `clock_cast`），两者不可互换，
+        // 因此按实际可用的接口选实现，不按编译器名分叉；两条路径指向同一时刻，只差换算路径。
+        template <typename Clock>
+        concept HasUtcConversion = requires (const typename Clock::time_point& file_time)
+        {
+            Clock::to_utc(file_time);
+            std::chrono::clock_cast<std::chrono::system_clock>(Clock::to_utc(file_time));
+        };
+
+        template <typename FileTime>
+        std::int64_t file_time_unix_seconds(const FileTime& file_time)
+        {
+            using Clock = typename FileTime::clock;
+
+            if constexpr (HasUtcConversion<Clock>)
+            {
+                const auto system_time = std::chrono::clock_cast<std::chrono::system_clock>(Clock::to_utc(file_time));
+                return static_cast<std::int64_t>(
+                    std::chrono::duration_cast<std::chrono::seconds>(system_time.time_since_epoch()).count());
+            }
+            else
+            {
+                const auto system_time = Clock::to_sys(file_time);
+                return static_cast<std::int64_t>(
+                    std::chrono::duration_cast<std::chrono::seconds>(system_time.time_since_epoch()).count());
+            }
+        }
+
         ProjectDiagnostic make_io_diagnostic(std::string subject, std::string expected, std::string actual,
                                              std::string next_action)
         {
@@ -658,12 +687,11 @@ namespace ID::Project
         }
 
         // 文件时钟转系统时钟：mtime 只作信息字段，不参与构建成功判定（spec §12.5）
-        const auto system_time = std::chrono::file_clock::to_sys(file_time);
-        const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(system_time.time_since_epoch());
+        const std::int64_t mtime_seconds = file_time_unix_seconds(file_time);
 
         result.is_ok                 = true;
         result.digest                = digest;
-        result.mtime_unix_seconds    = static_cast<std::int64_t>(seconds.count());
+        result.mtime_unix_seconds    = mtime_seconds;
         result.size_bytes            = static_cast<std::uint64_t>(size);
         return result;
     }

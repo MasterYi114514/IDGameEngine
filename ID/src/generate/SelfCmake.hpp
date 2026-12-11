@@ -6,7 +6,9 @@
 #include "cmake/Common/Diagnostic.hpp"
 
 /**
- *  仓库自描述：按单处插件数据表构造 `IDPlugin` 下四份 `CMakeLists.txt` 的模型，产出整文件文本。
+ *  仓库自描述：按单处插件数据表建模四份 `CMakeLists.txt`（`IDPlugin`、`IDJson`、`IDLog`、`IDWindow`），
+ *  产出整文件文本；`IDPlugin` 树下另有由 `cmake-developer` 手写维护的构建清单（`IDMath/CMakeLists.txt`），
+ *  不在本表生成集合内。
  *
  *  职责边界：只构造模型与产出文本。不解析 `plugins.json` / `plugin_config.json`、不按目录扫描发现
  *  数据表之外的插件、不落盘、不做诊断分类（CMake 封装计划书 §5.9）。落盘（`write_whole_file`）、
@@ -20,7 +22,7 @@
  *  对非法模型有前置断言（`TargetType::None`、缺收源目录），因此校验不通过时不产出任何文本，
  *  调用方也就拿不到可写出的内容。
  *
- *  产物形态：四个目标文件全部是 `EmitScope::WholeFile` 且不传 `GeneratedHeader`——仓库内建模文件按
+ *  产物形态：本表产出的四份文件全部是 `EmitScope::WholeFile` 且不传 `GeneratedHeader`——仓库内建模文件按
  *  `cmake-style` 第 2 节首行即 `cmake_minimum_required(VERSION 4.1.0)`。生成文本与既有手写文件
  *  只保语义等价，不承诺逐字节一致（中文注释、空行分组与 `${...}` 的引号形态是已知差异）。
  *
@@ -46,14 +48,14 @@ namespace ID::Generate
      */
     struct SelfBundle
     {
-        CMake::ValidationReport report = {};   // 四份模型的校验汇总，按数据表顺序追加
+        CMake::ValidationReport report = {};   // 本表四份模型的校验汇总，按数据表顺序追加
         std::vector<SelfFile>   files  = {};   // 待落盘清单；与 report.is_valid 同时有效
     };
 
     /**
-     *  @brief 构造四份模型、先校验再产出文本
+     *  @brief 构造本表四份模型、先校验再产出文本
      *  @return 校验汇总与待落盘清单；校验失败时清单为空
-     *  @note 四份模型的构造顺序、校验顺序与清单顺序都等于数据表顺序，产物因此是确定性的：
+     *  @note 本表四份模型的构造顺序、校验顺序与清单顺序都等于数据表顺序，产物因此是确定性的：
      *        相同输入产生相同文本与相同路径，不嵌入时间戳、随机顺序或本机路径
      */
     SelfBundle make_self_bundle();
