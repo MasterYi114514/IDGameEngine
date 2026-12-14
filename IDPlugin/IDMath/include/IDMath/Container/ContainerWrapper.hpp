@@ -10,16 +10,16 @@
 namespace ID::Math
 {
     /**
-     *  可被 Wrapper 包装的定长可下标容器。
+     *  可被 ContainerWrapper 包装的定长可下标容器。
      *
-     *  约束三条，都是 Wrapper 的语义所必需：
-     *  - 提供 `ValueType` 与正的 `kDimension`：Wrapper 只转发下标，不知道长度就无法保证
+     *  约束三条，都是 ContainerWrapper 的语义所必需：
+     *  - 提供 `ValueType` 与正的 `kDimension`：ContainerWrapper 只转发下标，不知道长度就无法保证
      *    “具名访问器落在合法范围内”，因此拒绝 std::vector 这类运行期长度容器；
-     *  - const 下标可读、非 const 下标可写：Wrapper 对外只暴露下标语义，元素不可写时
+     *  - const 下标可读、非 const 下标可写：ContainerWrapper 对外只暴露下标语义，元素不可写时
      *    派生类的写访问器会在很深的实例化里报错，不如在这里就拒绝。
      */
     template <typename T>
-    concept IsWrappable = requires(T container, const T constContainer, std::size_t index)
+    concept IsContainerWrappable = requires(T container, const T constContainer, std::size_t index)
     {
         typename T::ValueType;
         requires (T::kDimension > 0);
@@ -36,34 +36,34 @@ namespace ID::Math
      *  派生类里不需要重写任何运算符。
      */
     template <typename T>
-    requires IsWrappable<T>
-    class ID_MATH_API Wrapper
+    requires IsContainerWrappable<T>
+    class ID_MATH_API ContainerWrapper
     {
     public:
-        using ContainerType = T;
-        using ValueType     = typename T::ValueType;
-        using Reference     = ValueType&;
+        using ContainerType  = T;
+        using ValueType      = typename T::ValueType;
+        using Reference      = ValueType&;
         using ConstReference = const ValueType&;
 
         static constexpr std::size_t kDimension = T::kDimension;
 
     public:
-        constexpr Wrapper() noexcept = default;
-        ~Wrapper() = default;
+        constexpr ContainerWrapper() noexcept = default;
+        ~ContainerWrapper() = default;
 
-        constexpr Wrapper(const Wrapper&) noexcept = default;
-        constexpr Wrapper& operator=(const Wrapper&) noexcept = default;
+        constexpr ContainerWrapper(const ContainerWrapper&) noexcept = default;
+        constexpr ContainerWrapper& operator=(const ContainerWrapper&) noexcept = default;
 
-        constexpr Wrapper(Wrapper&&) noexcept = default;
-        constexpr Wrapper& operator=(Wrapper&&) noexcept = default;
+        constexpr ContainerWrapper(ContainerWrapper&&) noexcept = default;
+        constexpr ContainerWrapper& operator=(ContainerWrapper&&) noexcept = default;
 
         // 完美转发构造：显式排除自身，否则非 const 左值的拷贝会被这个模板劫持，
         // 报错还会落在内层容器的构造函数里。
         template <typename... Args>
             requires (sizeof...(Args) > 0)
-                  && (!(sizeof...(Args) == 1 && (std::same_as<std::remove_cvref_t<Args>, Wrapper> && ...)))
+                  && (!(sizeof...(Args) == 1 && (std::same_as<std::remove_cvref_t<Args>, ContainerWrapper> && ...)))
                   && std::constructible_from<T, Args&&...>
-        explicit constexpr Wrapper(Args&&... args)
+        explicit constexpr ContainerWrapper(Args&&... args)
             noexcept(std::is_nothrow_constructible_v<T, Args&&...>)
             : m_container(std::forward<Args>(args)...) { }
 
@@ -86,3 +86,7 @@ namespace ID::Math
         T m_container{};
     };
 } // namespace ID::Math
+
+// 本头没有对应的 Detail/XxxImpl.hpp：ContainerWrapper 的每个成员都是单表达式的下标/指针转发，
+// 类内定义既无损可读性也不会带来任何代码生成差异，拆出去只会让两份声明隔得更远。
+// 派生类（Color / Position）中带逻辑的实现才在各自的 Detail 实现头里。

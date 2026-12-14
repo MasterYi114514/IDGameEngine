@@ -15,13 +15,30 @@
  *    消费者不要自行定义任一形态宏。
  */
 
-// 插件版本：MAJOR.MINOR.PATCH = 0.1.0
+// 插件版本：MAJOR.MINOR.PATCH = 0.5.0
 #define ID_MATH_VERSION_MAJOR 0
-#define ID_MATH_VERSION_MINOR 1
+#define ID_MATH_VERSION_MINOR 5
 #define ID_MATH_VERSION_PATCH 0
 
 // 接口版本：契约兼容性，破坏性变更必须递增
-#define ID_MATH_API_VERSION 1
+// 5：补齐 2D / 3D 图元数据层——`Geometry/2D` 与 `Geometry/3D` 新增直线、三角形、AABB、
+//    OBB、平面（3D）、圆（2D）、多边形（2D）、球（3D）、视锥体（3D）的纯数据结构；
+//    2D 与 3D 同概念共享一份 `Calculation/Geometry/XxxCalc.hpp` 与 `Detail/XxxCalcImpl.hpp`，
+//    多表示图元提供 `convert_structure`，单表示图元保留占位文件。
+//    破坏性变更：`Geometry2D::Ray::direction` 由 `Vec3` 改为 `Vec2`（二维射线的方向是
+//    二维向量），消费方按 `Vec2` 传 2D 方向。
+// 4：补齐坐标系与齐次 / 仿射变换——`Geometry3D::Coordinate`（刚体标架、
+//    往返变换、组合与插值）、`Calculation/MatrixCalc`（translation / scaling /
+//    rotation_x|y|z_radians、is_affine、齐次点 / 方向 / 法线变换），并把 4x4 仿射求逆
+//    快路径恢复回 Matrix::invert（失败仍不修改 out）。v3 把这些当成渲染层变换移除是错的：
+//    平移 / 旋转 / 缩放、TRS、齐次点 / 方向变换与仿射判定是数学原生概念，
+//    只有相机 / 投影 / clip-NDC-viewport / 深度约定 / 视锥提取仍归渲染层。
+// 3：移除全部几何变换能力：视图 / 投影矩阵、translation/scaling/rotation_x/y/z、
+//    Transform（TRS）、齐次点 / 方向变换、is_affine 及其仿射求逆快路径；
+//    它们属于渲染层，改由 Renderer 提供。四元数是数学类型，保留。
+// 2：公开类型的对齐（Vec4/Mat4/Mat2/Quat 现在 alignas(16)）与 Vector/Matrix 的
+//    构造语义变化，属于 ABI/契约级变更，因此从 1 递增。
+#define ID_MATH_API_VERSION 5
 
 // 导出宏：静态库形态下为空
 #if defined(ID_MATH_STATIC)

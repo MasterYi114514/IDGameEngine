@@ -41,4 +41,18 @@ namespace ID::Common
 
         UintType m_id{ static_cast<UintType>(-1) };         // 默认无效 ID，使用最大值表示无效
     };
+
+    /**
+     *  @brief RefHandle 是一个侵入式的引用计数句柄，建议对应一个数组的下标
+     */
+    template <std::unsigned_integral UintType, typename ObjectType>
+    class RefHandle
+    {   
+    public:
+
+
+    private:
+        ObjectType* m_object{ nullptr };                            // 指向实际对象的指针，允许在 const 函数中修改引用计数
+    };
+
 } // namespace ID::Common
