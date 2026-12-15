@@ -14,7 +14,7 @@
  *  - `Container/`：值类型与容器外壳（Vector / Matrix / Quaternion / ContainerWrapper）；
  *  - `Geometry/`：2D 与 3D 的几何表示（`2D/` 与 `3D/` 各一层，各自定义 `Position`；
  *    3D 另有刚体标架 `Coordinate`）；
- *  - `Calculation/`：标量、向量、矩阵变换的自由函数；
+ *  - `Calculation/`：标量、向量、矩阵变换的自由函数，以及图元容差与图元运算（`Calculation/Geometry/`）；
  *  - `Detail/`：实现细节，**不属于公开契约**，消费者不要直接包含：
  *    - `Detail/XxxImpl.hpp`：对应公开头的模板 / constexpr 实现（每个公开头末尾自行包含）；
  *    - `Detail/Simd.hpp`、`Detail/ScalarMath.hpp`：只给实现用的 SIMD 层与标量数学。
@@ -51,6 +51,7 @@
 #include "IDMath/Geometry/3D/Frustum.hpp"
 
 #include "IDMath/Calculation/ScalarCalc.hpp"
+#include "IDMath/Calculation/Geometry/GeometryTolerance.hpp"
 #include "IDMath/Calculation/Container/VectorCalc.hpp"
 #include "IDMath/Calculation/Container/MatrixCalc.hpp"
 #include "IDMath/Calculation/Geometry/SegmentCalc.hpp"
@@ -64,6 +65,7 @@
 #include "IDMath/Calculation/Geometry/PlaneCalc.hpp"
 #include "IDMath/Calculation/Geometry/SphereCalc.hpp"
 #include "IDMath/Calculation/Geometry/FrustumCalc.hpp"
+#include "IDMath/Calculation/Geometry/IntersectCalc.hpp"
 
 namespace ID::Math
 {

@@ -15,12 +15,20 @@
  *    消费者不要自行定义任一形态宏。
  */
 
-// 插件版本：MAJOR.MINOR.PATCH = 0.5.0
+// 插件版本：MAJOR.MINOR.PATCH = 0.7.0
 #define ID_MATH_VERSION_MAJOR 0
-#define ID_MATH_VERSION_MINOR 5
+#define ID_MATH_VERSION_MINOR 7
 #define ID_MATH_VERSION_PATCH 0
 
 // 接口版本：契约兼容性，破坏性变更必须递增
+// 7：新增 `Calculation/Geometry/IntersectCalc.hpp`：2D/3D 线性图元 × 平面/三角形/盒/球/圆与区域重叠
+//    SAT 测试，以及 6 个结果类型（2D LinearIntersection / LinearInterval / CircleIntersection；
+//    3D LinearIntersection / LinearTriangleIntersection / LinearInterval）。纯增量，无破坏性变更。
+// 6：新增 `Calculation/Geometry/GeometryTolerance.hpp` 的几何容差口径（退化零容差、相对容差与
+//    `geometry_tolerance(scale)`），并补齐 2D / 3D 全部图元的第一批运算——退化判定
+//    `is_degenerate`、包围盒 `bounds_of`、包含 `contains`、最近点 `closest_point`、
+//    `distance_squared` / `distance`，以及三角形的 `area` / 3D `triangle_normal` /
+//    `barycentric` 与多边形的 `area`。纯增量，无破坏性变更。
 // 5：补齐 2D / 3D 图元数据层——`Geometry/2D` 与 `Geometry/3D` 新增直线、三角形、AABB、
 //    OBB、平面（3D）、圆（2D）、多边形（2D）、球（3D）、视锥体（3D）的纯数据结构；
 //    2D 与 3D 同概念共享一份 `Calculation/Geometry/XxxCalc.hpp` 与 `Detail/XxxCalcImpl.hpp`，
@@ -38,7 +46,7 @@
 //    它们属于渲染层，改由 Renderer 提供。四元数是数学类型，保留。
 // 2：公开类型的对齐（Vec4/Mat4/Mat2/Quat 现在 alignas(16)）与 Vector/Matrix 的
 //    构造语义变化，属于 ABI/契约级变更，因此从 1 递增。
-#define ID_MATH_API_VERSION 5
+#define ID_MATH_API_VERSION 7
 
 // 导出宏：静态库形态下为空
 #if defined(ID_MATH_STATIC)

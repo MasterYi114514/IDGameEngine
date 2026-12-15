@@ -6,7 +6,9 @@
  *  2. 把 README 里承诺过的公开契约变成 `static_assert`：布局（`sizeof` / `alignof`）、
  *     平凡可拷贝、standard layout，以及“标量实现可在常量表达式里求值”（含标架往返
  *     与仿射求逆）；图元的数据表示同样按这三类断言固定，并额外断言
- *     `convert_structure` 的常量表达式往返。这些承诺一旦被后来的改动破坏，在构建库的时候就会先失败，
+ *     `convert_structure` 的常量表达式往返；图元运算（退化判定、包围盒、包含、最近点、
+ *     距离 / 面积 / 法线 / 重心坐标）与几何容差口径也在常量表达式里自检。
+ *     这些承诺一旦被后来的改动破坏，在构建库的时候就会先失败，
  *     而不是等到消费者在别的配置下踩坑。
  *
  *  真正的运行期实现只有 `src/Container/Quaternion.cpp`：`from_axis_angle` /
@@ -16,6 +18,7 @@
 
 #include "IDMath.hpp"
 
+#include <array>
 #include <cstddef>
 #include <type_traits>
 #include <span>
@@ -320,5 +323,856 @@ namespace ID::Math::Detail
         }
         const Geometry3D::PlanePN back = Geometry3D::convert_structure<Geometry3D::PlaneDataStructure::NormalAndOffset, Geometry3D::PlaneDataStructure::PointAndNormal>(normal_offset);
         return back.point.z() == 3.0f && same_bits(back.normal, plane.normal);
+    }());
+
+    // ---------------------------------------------------------------- 图元运算：容差口径与常量表达式自检
+    // 断言用坐标都是精确可表示的 0 / 1 / 整数与半整数，或有精确二进制结果的除法（1/4、3/8）。
+    // 容差常量与 `geometry_tolerance` 的尺度化规则
+    static_assert(kGeometryZeroTolerance == 1e-6f && kGeometryZeroToleranceSquared == 1e-12f
+                  && kGeometryRelativeEpsilon == 1e-5f);
+    static_assert(geometry_tolerance(0.0f) == 1e-5f && geometry_tolerance(0.7f) == 1e-5f && geometry_tolerance(-1.0f) == 1e-5f);
+    static_assert(geometry_tolerance(100.0f) == 1e-5f * 100.0f && geometry_tolerance(-100.0f) == 1e-5f * 100.0f);
+
+    // Segment 2D：退化判定正 / 反例、包围盒、最近点（区间内 / 夹到端点）、距离、边界容差、退化失败通道
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry2D::Segment2P segment{ Geometry2D::Position{ 0.0f, 0.0f }, Geometry2D::Position{ 4.0f, 0.0f } };
+        constexpr Geometry2D::Segment2P degenerate{ Geometry2D::Position{ 1.0f, 1.0f }, Geometry2D::Position{ 1.0f, 1.0f } };
+        if (Geometry2D::is_degenerate(segment) || !Geometry2D::is_degenerate(degenerate))
+        {
+            return false;
+        }
+        const Geometry2D::AABBMinMax box = Geometry2D::bounds_of(segment);
+        if (!same_bits(box.min, Geometry2D::Position{ 0.0f, 0.0f }) || !same_bits(box.max, Geometry2D::Position{ 4.0f, 0.0f }))
+        {
+            return false;
+        }
+        if (!same_bits(Geometry2D::closest_point(segment, Geometry2D::Position{ 2.0f, 3.0f }), Geometry2D::Position{ 2.0f, 0.0f })
+            || !same_bits(Geometry2D::closest_point(segment, Geometry2D::Position{ 9.0f, 0.0f }), Geometry2D::Position{ 4.0f, 0.0f }))
+        {
+            return false;
+        }
+        if (Geometry2D::distance_squared(segment, Geometry2D::Position{ 2.0f, 3.0f }) != 9.0f
+            || Geometry2D::distance(segment, Geometry2D::Position{ 2.0f, 3.0f }) != 3.0f)
+        {
+            return false;
+        }
+        // 边界容差：scale = 4 → tol = 4e-5；偏移 1e-5 在内、偏移 1e-3 在外
+        if (!Geometry2D::contains(segment, Geometry2D::Position{ 2.0f, 1e-5f })
+            || Geometry2D::contains(segment, Geometry2D::Position{ 2.0f, 1e-3f }))
+        {
+            return false;
+        }
+        const float degenerate_distance = Geometry2D::distance(degenerate, Geometry2D::Position{ 1.0f, 1.0f });
+        const Geometry2D::Position degenerate_point = Geometry2D::closest_point(degenerate, Geometry2D::Position{ 1.0f, 1.0f });
+        return !Geometry2D::contains(degenerate, Geometry2D::Position{ 1.0f, 1.0f })
+            && degenerate_distance != degenerate_distance
+            && degenerate_point.x() != degenerate_point.x() && degenerate_point.y() != degenerate_point.y();
+    }());
+
+    // Ray 2D：退化判定、最近点（参数不夹到负）、距离、端点外侧、退化失败通道
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry2D::Ray ray{ Geometry2D::Position{ 0.0f, 0.0f }, Vec2{ 1.0f, 0.0f } };
+        constexpr Geometry2D::Ray degenerate{ Geometry2D::Position{ 0.0f, 0.0f }, Vec2{ 0.0f, 0.0f } };
+        if (Geometry2D::is_degenerate(ray) || !Geometry2D::is_degenerate(degenerate))
+        {
+            return false;
+        }
+        const float degenerate_distance = Geometry2D::distance(degenerate, Geometry2D::Position{ 0.0f, 0.0f });
+        return same_bits(Geometry2D::closest_point(ray, Geometry2D::Position{ 3.0f, 2.0f }), Geometry2D::Position{ 3.0f, 0.0f })
+            && same_bits(Geometry2D::closest_point(ray, Geometry2D::Position{ -3.0f, 2.0f }), Geometry2D::Position{ 0.0f, 0.0f })
+            && Geometry2D::distance_squared(ray, Geometry2D::Position{ 3.0f, 2.0f }) == 4.0f
+            && Geometry2D::distance(ray, Geometry2D::Position{ 3.0f, 2.0f }) == 2.0f
+            && Geometry2D::contains(ray, Geometry2D::Position{ 5.0f, 0.0f })
+            && !Geometry2D::contains(ray, Geometry2D::Position{ -1.0f, 0.0f })
+            && !Geometry2D::contains(degenerate, Geometry2D::Position{ 0.0f, 0.0f })
+            && degenerate_distance != degenerate_distance;
+    }());
+
+    // Line 2D：退化判定、无界投影、距离、包含、退化失败通道
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry2D::Line2P line{ Geometry2D::Position{ 0.0f, 0.0f }, Geometry2D::Position{ 0.0f, 2.0f } };
+        constexpr Geometry2D::Line2P degenerate{ Geometry2D::Position{ 1.0f, 1.0f }, Geometry2D::Position{ 1.0f, 1.0f } };
+        return !Geometry2D::is_degenerate(line) && Geometry2D::is_degenerate(degenerate)
+            && same_bits(Geometry2D::closest_point(line, Geometry2D::Position{ 3.0f, 5.0f }), Geometry2D::Position{ 0.0f, 5.0f })
+            && Geometry2D::distance_squared(line, Geometry2D::Position{ 3.0f, 5.0f }) == 9.0f
+            && Geometry2D::distance(line, Geometry2D::Position{ 3.0f, 5.0f }) == 3.0f
+            && Geometry2D::contains(line, Geometry2D::Position{ 0.0f, -100.0f })
+            && !Geometry2D::contains(line, Geometry2D::Position{ 1.0f, 0.0f })
+            && !Geometry2D::contains(degenerate, Geometry2D::Position{ 1.0f, 1.0f });
+    }());
+
+    // Triangle 2D：退化判定、包围盒、面积、重心坐标、内部 / 外部最近点、距离、边界容差、退化 NaN
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry2D::Triangle3P triangle{ Geometry2D::Position{ 0.0f, 0.0f },
+                                                  Geometry2D::Position{ 4.0f, 0.0f },
+                                                  Geometry2D::Position{ 0.0f, 4.0f } };
+        constexpr Geometry2D::Triangle3P collinear{ Geometry2D::Position{ 0.0f, 0.0f },
+                                                   Geometry2D::Position{ 1.0f, 1.0f },
+                                                   Geometry2D::Position{ 2.0f, 2.0f } };
+        if (Geometry2D::is_degenerate(triangle) || !Geometry2D::is_degenerate(collinear))
+        {
+            return false;
+        }
+        const Geometry2D::AABBMinMax box = Geometry2D::bounds_of(triangle);
+        if (!same_bits(box.min, Geometry2D::Position{ 0.0f, 0.0f }) || !same_bits(box.max, Geometry2D::Position{ 4.0f, 4.0f }))
+        {
+            return false;
+        }
+        if (Geometry2D::area(triangle) != 8.0f
+            || !same_bits(Geometry2D::barycentric(triangle, Geometry2D::Position{ 1.0f, 1.0f }), Vec3{ 0.5f, 0.25f, 0.25f }))
+        {
+            return false;
+        }
+        if (!same_bits(Geometry2D::closest_point(triangle, Geometry2D::Position{ 1.0f, 1.0f }), Geometry2D::Position{ 1.0f, 1.0f })
+            || !same_bits(Geometry2D::closest_point(triangle, Geometry2D::Position{ 5.0f, 0.0f }), Geometry2D::Position{ 4.0f, 0.0f })
+            || Geometry2D::distance_squared(triangle, Geometry2D::Position{ 5.0f, 0.0f }) != 1.0f
+            || Geometry2D::distance(triangle, Geometry2D::Position{ 5.0f, 0.0f }) != 1.0f)
+        {
+            return false;
+        }
+        // 内部、外部、边界容差内（scale = 4 → tol = 4e-5）
+        if (!Geometry2D::contains(triangle, Geometry2D::Position{ 1.0f, 1.0f })
+            || Geometry2D::contains(triangle, Geometry2D::Position{ 5.0f, 0.0f })
+            || !Geometry2D::contains(triangle, Geometry2D::Position{ 0.0f, -1e-5f })
+            || Geometry2D::contains(triangle, Geometry2D::Position{ 0.0f, -1e-3f }))
+        {
+            return false;
+        }
+        const float degenerate_area = Geometry2D::area(collinear);
+        const Vec3 degenerate_weights = Geometry2D::barycentric(collinear, Geometry2D::Position{ 1.0f, 1.0f });
+        return degenerate_area != degenerate_area && degenerate_weights[0] != degenerate_weights[0];
+    }());
+
+    // AABB 2D：两种表示的退化判定、`bounds_of` 换算、包含、逐轴夹取最近点、距离、退化失败通道
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry2D::AABBMinMax box{ Geometry2D::Position{ 0.0f, 0.0f }, Geometry2D::Position{ 4.0f, 2.0f } };
+        constexpr Geometry2D::AABBMinMax degenerate{ Geometry2D::Position{ 1.0f, 1.0f }, Geometry2D::Position{ 0.0f, 0.0f } };
+        constexpr Geometry2D::AABBCenterHalfExtent centered{ Geometry2D::Position{ 2.0f, 1.0f }, Vec2{ 2.0f, 1.0f } };
+        if (Geometry2D::is_degenerate(box) || !Geometry2D::is_degenerate(degenerate) || Geometry2D::is_degenerate(centered))
+        {
+            return false;
+        }
+        const Geometry2D::AABBMinMax from_centered = Geometry2D::bounds_of(centered);
+        if (!same_bits(from_centered.min, box.min) || !same_bits(from_centered.max, box.max))
+        {
+            return false;
+        }
+        const float degenerate_distance = Geometry2D::distance(degenerate, Geometry2D::Position{ 1.0f, 1.0f });
+        return same_bits(Geometry2D::closest_point(box, Geometry2D::Position{ 5.0f, 1.0f }), Geometry2D::Position{ 4.0f, 1.0f })
+            && same_bits(Geometry2D::closest_point(box, Geometry2D::Position{ 1.0f, 1.0f }), Geometry2D::Position{ 1.0f, 1.0f })
+            && Geometry2D::distance_squared(box, Geometry2D::Position{ 5.0f, 1.0f }) == 1.0f
+            && Geometry2D::distance(box, Geometry2D::Position{ 5.0f, 1.0f }) == 1.0f
+            && Geometry2D::contains(box, Geometry2D::Position{ 4.0f, 2.0f })
+            && !Geometry2D::contains(box, Geometry2D::Position{ 4.5f, 1.0f })
+            && !Geometry2D::contains(degenerate, Geometry2D::Position{ 1.0f, 1.0f })
+            && degenerate_distance != degenerate_distance;
+    }());
+
+    // OBB 2D：退化判定（负半尺寸）、包围盒扩张、局部坐标夹取最近点、距离、包含
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry2D::OBBCenterAxes obb{ Geometry2D::Position{ 1.0f, 1.0f }, Vec2{ 1.0f, 0.0f }, Vec2{ 0.0f, 1.0f }, Vec2{ 2.0f, 3.0f } };
+        constexpr Geometry2D::OBBCenterAxes negative{ Geometry2D::Position{ 0.0f, 0.0f }, Vec2{ 1.0f, 0.0f }, Vec2{ 0.0f, 1.0f }, Vec2{ -1.0f, 1.0f } };
+        if (Geometry2D::is_degenerate(obb) || !Geometry2D::is_degenerate(negative))
+        {
+            return false;
+        }
+        const Geometry2D::AABBMinMax box = Geometry2D::bounds_of(obb);
+        if (!same_bits(box.min, Geometry2D::Position{ -1.0f, -2.0f }) || !same_bits(box.max, Geometry2D::Position{ 3.0f, 4.0f }))
+        {
+            return false;
+        }
+        return same_bits(Geometry2D::closest_point(obb, Geometry2D::Position{ 5.0f, 0.0f }), Geometry2D::Position{ 3.0f, 0.0f })
+            && Geometry2D::distance_squared(obb, Geometry2D::Position{ 5.0f, 0.0f }) == 4.0f
+            && Geometry2D::distance(obb, Geometry2D::Position{ 5.0f, 0.0f }) == 2.0f
+            && Geometry2D::contains(obb, Geometry2D::Position{ 3.0f, 4.0f })
+            && !Geometry2D::contains(obb, Geometry2D::Position{ 4.0f, 1.0f })
+            && !Geometry2D::contains(negative, Geometry2D::Position{ 0.0f, 0.0f });
+    }());
+
+    // Circle 2D：退化判定（零半径）、包围盒、内部 / 外部最近点、距离、包含、退化失败通道
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry2D::Circle circle{ Geometry2D::Position{ 1.0f, 2.0f }, 3.0f };
+        constexpr Geometry2D::Circle degenerate{ Geometry2D::Position{ 0.0f, 0.0f }, 0.0f };
+        if (Geometry2D::is_degenerate(circle) || !Geometry2D::is_degenerate(degenerate))
+        {
+            return false;
+        }
+        const Geometry2D::AABBMinMax box = Geometry2D::bounds_of(circle);
+        if (!same_bits(box.min, Geometry2D::Position{ -2.0f, -1.0f }) || !same_bits(box.max, Geometry2D::Position{ 4.0f, 5.0f }))
+        {
+            return false;
+        }
+        const float degenerate_distance = Geometry2D::distance(degenerate, Geometry2D::Position{ 0.0f, 0.0f });
+        return same_bits(Geometry2D::closest_point(circle, Geometry2D::Position{ 1.0f, 10.0f }), Geometry2D::Position{ 1.0f, 5.0f })
+            && same_bits(Geometry2D::closest_point(circle, Geometry2D::Position{ 2.0f, 3.0f }), Geometry2D::Position{ 2.0f, 3.0f })
+            && Geometry2D::distance_squared(circle, Geometry2D::Position{ 1.0f, 10.0f }) == 25.0f
+            && Geometry2D::distance(circle, Geometry2D::Position{ 1.0f, 10.0f }) == 5.0f
+            && Geometry2D::contains(circle, Geometry2D::Position{ 4.0f, 2.0f })
+            && !Geometry2D::contains(circle, Geometry2D::Position{ 1.0f, 6.0f })
+            && !Geometry2D::contains(degenerate, Geometry2D::Position{ 0.0f, 0.0f })
+            && degenerate_distance != degenerate_distance;
+    }());
+
+    // Polygon 2D：退化判定、包围盒、面积（鞋带公式）、奇偶规则内部判定、边界最近点、距离、容差、空多边形与退化 NaN
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr std::array<Geometry2D::Position, 4> vertices{ Geometry2D::Position{ 0.0f, 0.0f },
+                                                                Geometry2D::Position{ 4.0f, 0.0f },
+                                                                Geometry2D::Position{ 4.0f, 4.0f },
+                                                                Geometry2D::Position{ 0.0f, 4.0f } };
+        const Geometry2D::Polygon polygon{ vertices };
+        constexpr std::array<Geometry2D::Position, 2> two_vertices{ Geometry2D::Position{ 0.0f, 0.0f }, Geometry2D::Position{ 1.0f, 1.0f } };
+        const Geometry2D::Polygon degenerate{ two_vertices };
+        if (Geometry2D::is_degenerate(polygon) || !Geometry2D::is_degenerate(degenerate))
+        {
+            return false;
+        }
+        const Geometry2D::AABBMinMax box = Geometry2D::bounds_of(polygon);
+        if (!same_bits(box.min, Geometry2D::Position{ 0.0f, 0.0f }) || !same_bits(box.max, Geometry2D::Position{ 4.0f, 4.0f }))
+        {
+            return false;
+        }
+        if (Geometry2D::area(polygon) != 16.0f
+            || !same_bits(Geometry2D::closest_point(polygon, Geometry2D::Position{ 2.0f, 2.0f }), Geometry2D::Position{ 2.0f, 2.0f })
+            || !same_bits(Geometry2D::closest_point(polygon, Geometry2D::Position{ 5.0f, 2.0f }), Geometry2D::Position{ 4.0f, 2.0f })
+            || Geometry2D::distance_squared(polygon, Geometry2D::Position{ 5.0f, 2.0f }) != 1.0f
+            || Geometry2D::distance(polygon, Geometry2D::Position{ 5.0f, 2.0f }) != 1.0f)
+        {
+            return false;
+        }
+        if (!Geometry2D::contains(polygon, Geometry2D::Position{ 2.0f, 2.0f })
+            || Geometry2D::contains(polygon, Geometry2D::Position{ 5.0f, 2.0f })
+            || !Geometry2D::contains(polygon, Geometry2D::Position{ 0.0f, -1e-5f })
+            || Geometry2D::contains(polygon, Geometry2D::Position{ 0.0f, -1e-3f }))
+        {
+            return false;
+        }
+        const float degenerate_area = Geometry2D::area(degenerate);
+        constexpr Geometry2D::Polygon empty_polygon{};
+        const Geometry2D::AABBMinMax empty_box = Geometry2D::bounds_of(empty_polygon);
+        return degenerate_area != degenerate_area && empty_box.min.x() != empty_box.min.x() && empty_box.max.y() != empty_box.max.y();
+    }());
+
+    // Segment 3D：退化判定、包围盒、最近点（夹到端点）、距离、包含、退化失败通道
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry3D::Segment2P segment{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, Geometry3D::Position{ 0.0f, 0.0f, 4.0f } };
+        constexpr Geometry3D::Segment2P degenerate{ Geometry3D::Position{ 1.0f, 1.0f, 1.0f }, Geometry3D::Position{ 1.0f, 1.0f, 1.0f } };
+        if (Geometry3D::is_degenerate(segment) || !Geometry3D::is_degenerate(degenerate))
+        {
+            return false;
+        }
+        const Geometry3D::AABBMinMax box = Geometry3D::bounds_of(segment);
+        if (!same_bits(box.min, Geometry3D::Position{ 0.0f, 0.0f, 0.0f }) || !same_bits(box.max, Geometry3D::Position{ 0.0f, 0.0f, 4.0f }))
+        {
+            return false;
+        }
+        const float degenerate_distance = Geometry3D::distance(degenerate, Geometry3D::Position{ 1.0f, 1.0f, 1.0f });
+        return same_bits(Geometry3D::closest_point(segment, Geometry3D::Position{ 1.0f, 2.0f, 6.0f }), Geometry3D::Position{ 0.0f, 0.0f, 4.0f })
+            && Geometry3D::distance_squared(segment, Geometry3D::Position{ 1.0f, 2.0f, 6.0f }) == 9.0f
+            && Geometry3D::distance(segment, Geometry3D::Position{ 1.0f, 2.0f, 6.0f }) == 3.0f
+            && Geometry3D::contains(segment, Geometry3D::Position{ 0.0f, 0.0f, 2.0f })
+            && !Geometry3D::contains(segment, Geometry3D::Position{ 1.0f, 0.0f, 2.0f })
+            && !Geometry3D::contains(degenerate, Geometry3D::Position{ 1.0f, 1.0f, 1.0f })
+            && degenerate_distance != degenerate_distance;
+    }());
+
+    // Ray 3D：退化判定、最近点、距离、包含、退化失败通道
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry3D::Ray ray{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, Vec3{ 1.0f, 0.0f, 0.0f } };
+        constexpr Geometry3D::Ray degenerate{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 0.0f } };
+        if (Geometry3D::is_degenerate(ray) || !Geometry3D::is_degenerate(degenerate))
+        {
+            return false;
+        }
+        const float degenerate_distance = Geometry3D::distance(degenerate, Geometry3D::Position{ 0.0f, 0.0f, 0.0f });
+        return same_bits(Geometry3D::closest_point(ray, Geometry3D::Position{ 3.0f, 4.0f, 0.0f }), Geometry3D::Position{ 3.0f, 0.0f, 0.0f })
+            && Geometry3D::distance_squared(ray, Geometry3D::Position{ 3.0f, 4.0f, 0.0f }) == 16.0f
+            && Geometry3D::distance(ray, Geometry3D::Position{ 3.0f, 4.0f, 0.0f }) == 4.0f
+            && Geometry3D::contains(ray, Geometry3D::Position{ 7.0f, 0.0f, 0.0f })
+            && !Geometry3D::contains(ray, Geometry3D::Position{ -1.0f, 0.0f, 0.0f })
+            && !Geometry3D::contains(degenerate, Geometry3D::Position{ 0.0f, 0.0f, 0.0f })
+            && degenerate_distance != degenerate_distance;
+    }());
+
+    // Line 3D：退化判定、无界投影、距离、包含、退化失败通道
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry3D::Line2P line{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, Geometry3D::Position{ 0.0f, 0.0f, 1.0f } };
+        constexpr Geometry3D::Line2P degenerate{ Geometry3D::Position{ 1.0f, 1.0f, 1.0f }, Geometry3D::Position{ 1.0f, 1.0f, 1.0f } };
+        return !Geometry3D::is_degenerate(line) && Geometry3D::is_degenerate(degenerate)
+            && same_bits(Geometry3D::closest_point(line, Geometry3D::Position{ 2.0f, 3.0f, 7.0f }), Geometry3D::Position{ 0.0f, 0.0f, 7.0f })
+            && Geometry3D::distance_squared(line, Geometry3D::Position{ 2.0f, 0.0f, 7.0f }) == 4.0f
+            && Geometry3D::distance(line, Geometry3D::Position{ 2.0f, 0.0f, 7.0f }) == 2.0f
+            && Geometry3D::contains(line, Geometry3D::Position{ 0.0f, 0.0f, -99.0f })
+            && !Geometry3D::contains(line, Geometry3D::Position{ 1.0f, 0.0f, 0.0f })
+            && !Geometry3D::contains(degenerate, Geometry3D::Position{ 1.0f, 1.0f, 1.0f });
+    }());
+
+    // Plane 3D：两种表示的退化判定、正交投影、距离平方（含非单位法向）、包含、退化失败通道
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry3D::PlanePN plane{ Geometry3D::Position{ 0.0f, 0.0f, 2.0f }, Vec3{ 0.0f, 0.0f, 1.0f } };
+        constexpr Geometry3D::PlaneNO offset_plane{ Vec3{ 0.0f, 0.0f, 2.0f }, -4.0f };
+        constexpr Geometry3D::PlanePN degenerate{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 0.0f } };
+        if (Geometry3D::is_degenerate(plane) || Geometry3D::is_degenerate(offset_plane) || !Geometry3D::is_degenerate(degenerate))
+        {
+            return false;
+        }
+        const float degenerate_distance = Geometry3D::distance(degenerate, Geometry3D::Position{ 0.0f, 0.0f, 0.0f });
+        return same_bits(Geometry3D::closest_point(plane, Geometry3D::Position{ 1.0f, 2.0f, 5.0f }), Geometry3D::Position{ 1.0f, 2.0f, 2.0f })
+            && same_bits(Geometry3D::closest_point(offset_plane, Geometry3D::Position{ 1.0f, 2.0f, 5.0f }), Geometry3D::Position{ 1.0f, 2.0f, 2.0f })
+            && Geometry3D::distance_squared(plane, Geometry3D::Position{ 1.0f, 2.0f, 5.0f }) == 9.0f
+            && Geometry3D::distance(plane, Geometry3D::Position{ 1.0f, 2.0f, 5.0f }) == 3.0f
+            && Geometry3D::distance_squared(offset_plane, Geometry3D::Position{ 1.0f, 2.0f, 5.0f }) == 9.0f
+            && Geometry3D::contains(plane, Geometry3D::Position{ 7.0f, 8.0f, 2.0f })
+            && !Geometry3D::contains(plane, Geometry3D::Position{ 0.0f, 0.0f, 3.0f })
+            && !Geometry3D::contains(degenerate, Geometry3D::Position{ 0.0f, 0.0f, 0.0f })
+            && degenerate_distance != degenerate_distance;
+    }());
+
+    // Triangle 3D：退化判定、包围盒、面积、3D 重心坐标、平面投影最近点、距离、边界容差、退化 NaN
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry3D::Triangle3P triangle{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f },
+                                                  Geometry3D::Position{ 4.0f, 0.0f, 0.0f },
+                                                  Geometry3D::Position{ 0.0f, 0.0f, 4.0f } };
+        constexpr Geometry3D::Triangle3P collinear{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f },
+                                                   Geometry3D::Position{ 1.0f, 0.0f, 1.0f },
+                                                   Geometry3D::Position{ 2.0f, 0.0f, 2.0f } };
+        if (Geometry3D::is_degenerate(triangle) || !Geometry3D::is_degenerate(collinear))
+        {
+            return false;
+        }
+        const Geometry3D::AABBMinMax box = Geometry3D::bounds_of(triangle);
+        if (!same_bits(box.min, Geometry3D::Position{ 0.0f, 0.0f, 0.0f }) || !same_bits(box.max, Geometry3D::Position{ 4.0f, 0.0f, 4.0f }))
+        {
+            return false;
+        }
+        if (Geometry3D::area(triangle) != 8.0f
+            || !same_bits(Geometry3D::barycentric(triangle, Geometry3D::Position{ 1.0f, 0.0f, 1.0f }), Vec3{ 0.5f, 0.25f, 0.25f }))
+        {
+            return false;
+        }
+        if (!same_bits(Geometry3D::closest_point(triangle, Geometry3D::Position{ 1.0f, 0.0f, 1.0f }), Geometry3D::Position{ 1.0f, 0.0f, 1.0f })
+            || !same_bits(Geometry3D::closest_point(triangle, Geometry3D::Position{ 1.0f, 3.0f, 1.0f }), Geometry3D::Position{ 1.0f, 0.0f, 1.0f })
+            || !same_bits(Geometry3D::closest_point(triangle, Geometry3D::Position{ 5.0f, 0.0f, 0.0f }), Geometry3D::Position{ 4.0f, 0.0f, 0.0f })
+            || Geometry3D::distance_squared(triangle, Geometry3D::Position{ 1.0f, 3.0f, 1.0f }) != 9.0f
+            || Geometry3D::distance(triangle, Geometry3D::Position{ 1.0f, 3.0f, 1.0f }) != 3.0f
+            || Geometry3D::distance_squared(triangle, Geometry3D::Position{ 5.0f, 0.0f, 0.0f }) != 1.0f)
+        {
+            return false;
+        }
+        // 内部、外部、边界容差内（scale = 4 → tol = 4e-5）
+        if (!Geometry3D::contains(triangle, Geometry3D::Position{ 1.0f, 0.0f, 1.0f })
+            || Geometry3D::contains(triangle, Geometry3D::Position{ 1.0f, 1.0f, 1.0f })
+            || !Geometry3D::contains(triangle, Geometry3D::Position{ 1.0f, -1e-5f, 1.0f })
+            || Geometry3D::contains(triangle, Geometry3D::Position{ 1.0f, -1e-3f, 1.0f }))
+        {
+            return false;
+        }
+        const float degenerate_area = Geometry3D::area(collinear);
+        const Vec3 degenerate_weights = Geometry3D::barycentric(collinear, Geometry3D::Position{ 1.0f, 0.0f, 1.0f });
+        return degenerate_area != degenerate_area && degenerate_weights[2] != degenerate_weights[2];
+    }());
+
+    // Triangle 3D 法向：单位化 + 右手定则；退化三角形返回 NaN
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry3D::Triangle3P triangle{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f },
+                                                  Geometry3D::Position{ 4.0f, 0.0f, 0.0f },
+                                                  Geometry3D::Position{ 0.0f, 0.0f, 4.0f } };
+        constexpr Geometry3D::TrianglePE edges{ Geometry3D::Position{ 0.0f, 1.0f, 0.0f }, Vec3{ 4.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 4.0f } };
+        constexpr Geometry3D::Triangle3P collinear{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f },
+                                                   Geometry3D::Position{ 1.0f, 0.0f, 1.0f },
+                                                   Geometry3D::Position{ 2.0f, 0.0f, 2.0f } };
+        const Vec3 degenerate_normal = Geometry3D::triangle_normal(collinear);
+        return same_bits(Geometry3D::triangle_normal(triangle), Vec3{ 0.0f, -1.0f, 0.0f })
+            && same_bits(Geometry3D::triangle_normal(edges), Vec3{ 0.0f, -1.0f, 0.0f })
+            && degenerate_normal[0] != degenerate_normal[0] && degenerate_normal[2] != degenerate_normal[2];
+    }());
+
+    // AABB 3D：退化判定（负尺寸）、包含、最近点、距离、退化失败通道
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry3D::AABBMinMax box{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, Geometry3D::Position{ 4.0f, 2.0f, 6.0f } };
+        constexpr Geometry3D::AABBMinMax degenerate{ Geometry3D::Position{ 0.0f, 0.0f, 2.0f }, Geometry3D::Position{ 1.0f, 1.0f, 1.0f } };
+        if (Geometry3D::is_degenerate(box) || !Geometry3D::is_degenerate(degenerate))
+        {
+            return false;
+        }
+        const float degenerate_distance = Geometry3D::distance(degenerate, Geometry3D::Position{ 0.0f, 0.0f, 0.0f });
+        return same_bits(Geometry3D::closest_point(box, Geometry3D::Position{ 5.0f, 1.0f, 2.0f }), Geometry3D::Position{ 4.0f, 1.0f, 2.0f })
+            && Geometry3D::distance_squared(box, Geometry3D::Position{ 5.0f, 1.0f, 2.0f }) == 1.0f
+            && Geometry3D::distance(box, Geometry3D::Position{ 5.0f, 1.0f, 2.0f }) == 1.0f
+            && Geometry3D::contains(box, Geometry3D::Position{ 4.0f, 2.0f, 6.0f })
+            && !Geometry3D::contains(box, Geometry3D::Position{ 5.0f, 1.0f, 2.0f })
+            && !Geometry3D::contains(degenerate, Geometry3D::Position{ 0.0f, 0.0f, 0.0f })
+            && degenerate_distance != degenerate_distance;
+    }());
+
+    // OBB 3D：两种表示的退化判定、包围盒扩张、最近点、距离、包含（含绕 Z 180° 的朝向表示）
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry3D::OBBCenterAxes obb{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f },
+                                                 Vec3{ 1.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 1.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 1.0f },
+                                                 Vec3{ 2.0f, 3.0f, 4.0f } };
+        constexpr Geometry3D::OBBCenterHalfExtentOrientation oriented{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, Quat{ 0.0f, 0.0f, 1.0f, 0.0f }, Vec3{ 2.0f, 3.0f, 4.0f } };
+        constexpr Geometry3D::OBBCenterHalfExtentOrientation degenerate{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, Quat{ 0.0f, 0.0f, 0.0f, 0.0f }, Vec3{ 2.0f, 3.0f, 4.0f } };
+        if (Geometry3D::is_degenerate(obb) || Geometry3D::is_degenerate(oriented) || !Geometry3D::is_degenerate(degenerate))
+        {
+            return false;
+        }
+        const Geometry3D::AABBMinMax axes_box = Geometry3D::bounds_of(obb);
+        const Geometry3D::AABBMinMax oriented_box = Geometry3D::bounds_of(oriented);
+        if (!same_bits(axes_box.min, Geometry3D::Position{ -2.0f, -3.0f, -4.0f }) || !same_bits(axes_box.max, Geometry3D::Position{ 2.0f, 3.0f, 4.0f })
+            || !same_bits(oriented_box.min, axes_box.min) || !same_bits(oriented_box.max, axes_box.max))
+        {
+            return false;
+        }
+        return same_bits(Geometry3D::closest_point(obb, Geometry3D::Position{ 5.0f, 0.0f, 0.0f }), Geometry3D::Position{ 2.0f, 0.0f, 0.0f })
+            && Geometry3D::distance_squared(obb, Geometry3D::Position{ 5.0f, 0.0f, 0.0f }) == 9.0f
+            && Geometry3D::distance(obb, Geometry3D::Position{ 5.0f, 0.0f, 0.0f }) == 3.0f
+            && same_bits(Geometry3D::closest_point(oriented, Geometry3D::Position{ 5.0f, 0.0f, 0.0f }), Geometry3D::Position{ 2.0f, 0.0f, 0.0f })
+            && Geometry3D::distance(oriented, Geometry3D::Position{ 5.0f, 0.0f, 0.0f }) == 3.0f
+            && Geometry3D::contains(obb, Geometry3D::Position{ 2.0f, 3.0f, 4.0f })
+            && !Geometry3D::contains(obb, Geometry3D::Position{ 3.0f, 0.0f, 0.0f })
+            && !Geometry3D::contains(degenerate, Geometry3D::Position{ 0.0f, 0.0f, 0.0f });
+    }());
+
+    // Sphere 3D：退化判定（零半径）、包围盒、内部 / 外部最近点、距离、包含、退化失败通道
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry3D::Sphere sphere{ Geometry3D::Position{ 1.0f, 2.0f, 3.0f }, 3.0f };
+        constexpr Geometry3D::Sphere degenerate{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, 0.0f };
+        if (Geometry3D::is_degenerate(sphere) || !Geometry3D::is_degenerate(degenerate))
+        {
+            return false;
+        }
+        const Geometry3D::AABBMinMax box = Geometry3D::bounds_of(sphere);
+        if (!same_bits(box.min, Geometry3D::Position{ -2.0f, -1.0f, 0.0f }) || !same_bits(box.max, Geometry3D::Position{ 4.0f, 5.0f, 6.0f }))
+        {
+            return false;
+        }
+        const float degenerate_distance = Geometry3D::distance(degenerate, Geometry3D::Position{ 0.0f, 0.0f, 0.0f });
+        return same_bits(Geometry3D::closest_point(sphere, Geometry3D::Position{ 1.0f, 2.0f, 11.0f }), Geometry3D::Position{ 1.0f, 2.0f, 6.0f })
+            && same_bits(Geometry3D::closest_point(sphere, Geometry3D::Position{ 2.0f, 2.0f, 3.0f }), Geometry3D::Position{ 2.0f, 2.0f, 3.0f })
+            && Geometry3D::distance_squared(sphere, Geometry3D::Position{ 1.0f, 2.0f, 11.0f }) == 25.0f
+            && Geometry3D::distance(sphere, Geometry3D::Position{ 1.0f, 2.0f, 11.0f }) == 5.0f
+            && Geometry3D::contains(sphere, Geometry3D::Position{ 4.0f, 2.0f, 3.0f })
+            && !Geometry3D::contains(sphere, Geometry3D::Position{ 1.0f, 2.0f, 7.0f })
+            && !Geometry3D::contains(degenerate, Geometry3D::Position{ 0.0f, 0.0f, 0.0f })
+            && degenerate_distance != degenerate_distance;
+    }());
+
+    // Frustum 3D：仅退化判定——六个平面全部有效为非退化，任一平面法向为零即退化
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry3D::PlanePN face{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 1.0f } };
+        constexpr Geometry3D::Frustum frustum{ face, face, face, face, face, face };
+        constexpr Geometry3D::PlanePN degenerate_face{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 0.0f } };
+        constexpr Geometry3D::Frustum degenerate_frustum{ face, face, face, face, degenerate_face, face };
+        return !Geometry3D::is_degenerate(frustum) && Geometry3D::is_degenerate(degenerate_frustum);
+    }());
+
+    // ---------------------------------------------------------------- 图元相交：结果类型布局与常量表达式自检
+    static_assert(sizeof(Geometry2D::LinearIntersection) == 16 && alignof(Geometry2D::LinearIntersection) == alignof(float));
+    static_assert(sizeof(Geometry2D::LinearInterval) == 8 && alignof(Geometry2D::LinearInterval) == alignof(float));
+    static_assert(sizeof(Geometry2D::CircleIntersection) == 16 && alignof(Geometry2D::CircleIntersection) == alignof(float));
+    static_assert(sizeof(Geometry3D::LinearIntersection) == 16 && alignof(Geometry3D::LinearIntersection) == alignof(float));
+    static_assert(sizeof(Geometry3D::LinearInterval) == 8 && alignof(Geometry3D::LinearInterval) == alignof(float));
+    static_assert(sizeof(Geometry3D::LinearTriangleIntersection) == 24 && alignof(Geometry3D::LinearTriangleIntersection) == alignof(float));
+
+    static_assert(std::is_trivially_copyable_v<Geometry2D::LinearIntersection>);
+    static_assert(std::is_trivially_copyable_v<Geometry2D::LinearInterval>);
+    static_assert(std::is_trivially_copyable_v<Geometry2D::CircleIntersection>);
+    static_assert(std::is_trivially_copyable_v<Geometry3D::LinearIntersection>);
+    static_assert(std::is_trivially_copyable_v<Geometry3D::LinearInterval>);
+    static_assert(std::is_trivially_copyable_v<Geometry3D::LinearTriangleIntersection>);
+
+    static_assert(std::is_standard_layout_v<Geometry2D::LinearIntersection>);
+    static_assert(std::is_standard_layout_v<Geometry2D::LinearInterval>);
+    static_assert(std::is_standard_layout_v<Geometry2D::CircleIntersection>);
+    static_assert(std::is_standard_layout_v<Geometry3D::LinearIntersection>);
+    static_assert(std::is_standard_layout_v<Geometry3D::LinearInterval>);
+    static_assert(std::is_standard_layout_v<Geometry3D::LinearTriangleIntersection>);
+
+    // 2D 线性 × 线性：交叉命中与平行失败
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry2D::Line2P line_x{ Geometry2D::Position{ 0.0f, 0.0f }, Geometry2D::Position{ 4.0f, 0.0f } };
+        constexpr Geometry2D::Line2P line_y{ Geometry2D::Position{ 2.0f, -2.0f }, Geometry2D::Position{ 2.0f, 2.0f } };
+        constexpr Geometry2D::Line2P parallel{ Geometry2D::Position{ 0.0f, 1.0f }, Geometry2D::Position{ 4.0f, 1.0f } };
+        Geometry2D::LinearIntersection hit{};
+        if (!Geometry2D::intersect(line_x, line_y, hit))
+        {
+            return false;
+        }
+        if (!is_close(hit.t, 0.5f, 1e-5f) || !is_close(hit.s, 0.5f, 1e-5f)
+            || !same_bits(hit.point, Geometry2D::Position{ 2.0f, 0.0f }))
+        {
+            return false;
+        }
+        return Geometry2D::intersects(line_x, line_y) && !Geometry2D::intersects(line_x, parallel)
+            && !Geometry2D::intersect(line_x, parallel, hit);
+    }());
+
+    // 2D 线性 × 圆：直线 / 线段区间、相离与射线反向失败
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry2D::Line2P line{ Geometry2D::Position{ 0.0f, 0.0f }, Geometry2D::Position{ 1.0f, 0.0f } };
+        constexpr Geometry2D::Line2P miss_line{ Geometry2D::Position{ 0.0f, 2.0f }, Geometry2D::Position{ 1.0f, 2.0f } };
+        constexpr Geometry2D::Circle circle{ Geometry2D::Position{ 0.0f, 0.0f }, 1.0f };
+        constexpr Geometry2D::Segment2P segment{ Geometry2D::Position{ -2.0f, 0.0f }, Geometry2D::Position{ 2.0f, 0.0f } };
+        constexpr Geometry2D::Ray ray{ Geometry2D::Position{ 2.0f, 0.0f }, Vec2{ 1.0f, 0.0f } };
+        Geometry2D::LinearInterval interval{};
+        if (!Geometry2D::intersect(line, circle, interval)
+            || !is_close(interval.t_near, -1.0f, 1e-5f) || !is_close(interval.t_far, 1.0f, 1e-5f))
+        {
+            return false;
+        }
+        if (!Geometry2D::intersect(segment, circle, interval)
+            || !is_close(interval.t_near, 0.25f, 1e-5f) || !is_close(interval.t_far, 0.75f, 1e-5f))
+        {
+            return false;
+        }
+        return Geometry2D::intersects(line, circle) && Geometry2D::intersects(segment, circle)
+            && !Geometry2D::intersects(miss_line, circle) && !Geometry2D::intersects(ray, circle);
+    }());
+
+    // 2D 圆 × 圆：一般相交、相切、内含与同心失败
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry2D::Circle circle_a{ Geometry2D::Position{ 0.0f, 0.0f }, 5.0f };
+        constexpr Geometry2D::Circle circle_b{ Geometry2D::Position{ 8.0f, 0.0f }, 5.0f };
+        constexpr Geometry2D::Circle unit{ Geometry2D::Position{ 0.0f, 0.0f }, 1.0f };
+        constexpr Geometry2D::Circle tangent{ Geometry2D::Position{ 2.0f, 0.0f }, 1.0f };
+        constexpr Geometry2D::Circle inside{ Geometry2D::Position{ 1.0f, 0.0f }, 1.0f };
+        constexpr Geometry2D::Circle concentric{ Geometry2D::Position{ 0.0f, 0.0f }, 2.0f };
+        Geometry2D::CircleIntersection hit{};
+        if (!Geometry2D::intersect(circle_a, circle_b, hit)
+            || !same_bits(hit.point0, Geometry2D::Position{ 4.0f, 3.0f })
+            || !same_bits(hit.point1, Geometry2D::Position{ 4.0f, -3.0f }))
+        {
+            return false;
+        }
+        if (!Geometry2D::intersect(unit, tangent, hit)
+            || !same_bits(hit.point0, Geometry2D::Position{ 1.0f, 0.0f })
+            || !same_bits(hit.point1, Geometry2D::Position{ 1.0f, 0.0f }))
+        {
+            return false;
+        }
+        return Geometry2D::intersects(circle_a, circle_b) && Geometry2D::intersects(unit, tangent)
+            && !Geometry2D::intersects(circle_a, inside) && !Geometry2D::intersects(unit, concentric);
+    }());
+
+    // 2D AABB × AABB：重叠、贴边相切、分开与退化失败
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry2D::AABBMinMax box_a{ Geometry2D::Position{ 0.0f, 0.0f }, Geometry2D::Position{ 2.0f, 2.0f } };
+        constexpr Geometry2D::AABBMinMax box_b{ Geometry2D::Position{ 1.0f, 1.0f }, Geometry2D::Position{ 3.0f, 3.0f } };
+        constexpr Geometry2D::AABBMinMax touching{ Geometry2D::Position{ 2.0f, 1.0f }, Geometry2D::Position{ 3.0f, 2.0f } };
+        constexpr Geometry2D::AABBMinMax apart{ Geometry2D::Position{ 3.0f, 1.0f }, Geometry2D::Position{ 4.0f, 2.0f } };
+        constexpr Geometry2D::AABBMinMax degenerate{ Geometry2D::Position{ 1.0f, 1.0f }, Geometry2D::Position{ 0.0f, 0.0f } };
+        return Geometry2D::intersects(box_a, box_b) && Geometry2D::intersects(box_a, touching)
+            && !Geometry2D::intersects(box_a, apart) && !Geometry2D::intersects(box_a, degenerate);
+    }());
+
+    // 2D OBB × OBB：重叠、贴边相切与分开
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry2D::OBBCenterAxes obb_a{ Geometry2D::Position{ 0.0f, 0.0f }, Vec2{ 1.0f, 0.0f }, Vec2{ 0.0f, 1.0f }, Vec2{ 1.0f, 1.0f } };
+        constexpr Geometry2D::OBBCenterAxes obb_b{ Geometry2D::Position{ 1.0f, 0.0f }, Vec2{ 1.0f, 0.0f }, Vec2{ 0.0f, 1.0f }, Vec2{ 1.0f, 1.0f } };
+        constexpr Geometry2D::OBBCenterAxes touching{ Geometry2D::Position{ 0.0f, 2.0f }, Vec2{ 1.0f, 0.0f }, Vec2{ 0.0f, 1.0f }, Vec2{ 1.0f, 1.0f } };
+        constexpr Geometry2D::OBBCenterAxes apart{ Geometry2D::Position{ 3.0f, 0.0f }, Vec2{ 1.0f, 0.0f }, Vec2{ 0.0f, 1.0f }, Vec2{ 1.0f, 1.0f } };
+        return Geometry2D::intersects(obb_a, obb_b) && Geometry2D::intersects(obb_a, touching)
+            && !Geometry2D::intersects(obb_a, apart);
+    }());
+
+    // 2D Triangle × Triangle：重叠、分开与共线退化失败
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry2D::Triangle3P triangle_a{ Geometry2D::Position{ 0.0f, 0.0f },
+                                                   Geometry2D::Position{ 2.0f, 0.0f },
+                                                   Geometry2D::Position{ 0.0f, 2.0f } };
+        constexpr Geometry2D::TrianglePE triangle_b{ Geometry2D::Position{ 1.0f, 0.0f }, Vec2{ 2.0f, 0.0f }, Vec2{ 0.0f, 2.0f } };
+        constexpr Geometry2D::Triangle3P apart{ Geometry2D::Position{ 3.0f, 2.0f },
+                                              Geometry2D::Position{ 4.0f, 2.0f },
+                                              Geometry2D::Position{ 3.0f, 3.0f } };
+        constexpr Geometry2D::Triangle3P collinear{ Geometry2D::Position{ 0.0f, 0.0f },
+                                                  Geometry2D::Position{ 1.0f, 0.0f },
+                                                  Geometry2D::Position{ 2.0f, 0.0f } };
+        return Geometry2D::intersects(triangle_a, triangle_b) && !Geometry2D::intersects(triangle_a, apart)
+            && !Geometry2D::intersects(triangle_a, collinear);
+    }());
+
+    // 3D 线性 × 平面：直线 / 线段命中、射线反向、平行与线在平面内失败
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry3D::Line2P line{ Geometry3D::Position{ 0.0f, 0.0f, 1.0f }, Geometry3D::Position{ 0.0f, 0.0f, 3.0f } };
+        constexpr Geometry3D::Segment2P segment{ Geometry3D::Position{ 0.0f, 0.0f, -1.0f }, Geometry3D::Position{ 0.0f, 0.0f, 1.0f } };
+        constexpr Geometry3D::Ray ray{ Geometry3D::Position{ 0.0f, 0.0f, 1.0f }, Vec3{ 0.0f, 0.0f, 1.0f } };
+        constexpr Geometry3D::Ray parallel_ray{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, Vec3{ 1.0f, 0.0f, 0.0f } };
+        constexpr Geometry3D::PlanePN plane{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 1.0f } };
+        constexpr Geometry3D::PlaneNO offset_plane{ Vec3{ 0.0f, 0.0f, 2.0f }, -4.0f };
+        Geometry3D::LinearIntersection hit{};
+        if (!Geometry3D::intersect(line, plane, hit) || !is_close(hit.t, -0.5f, 1e-5f)
+            || !same_bits(hit.point, Geometry3D::Position{ 0.0f, 0.0f, 0.0f }))
+        {
+            return false;
+        }
+        if (!Geometry3D::intersect(segment, plane, hit) || !is_close(hit.t, 0.5f, 1e-5f)
+            || !same_bits(hit.point, Geometry3D::Position{ 0.0f, 0.0f, 0.0f }))
+        {
+            return false;
+        }
+        if (!Geometry3D::intersect(line, offset_plane, hit) || !is_close(hit.t, 0.5f, 1e-5f)
+            || !same_bits(hit.point, Geometry3D::Position{ 0.0f, 0.0f, 2.0f }))
+        {
+            return false;
+        }
+        return Geometry3D::intersects(line, plane) && Geometry3D::intersects(line, offset_plane)
+            && !Geometry3D::intersects(ray, plane) && !Geometry3D::intersects(parallel_ray, plane);
+    }());
+
+    // 3D 线性 × 三角形：射线命中、偏离、平行与退化三角形失败
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry3D::Triangle3P triangle{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f },
+                                                  Geometry3D::Position{ 2.0f, 0.0f, 0.0f },
+                                                  Geometry3D::Position{ 0.0f, 2.0f, 0.0f } };
+        constexpr Geometry3D::Ray ray{ Geometry3D::Position{ 0.5f, 0.5f, 1.0f }, Vec3{ 0.0f, 0.0f, -1.0f } };
+        constexpr Geometry3D::Ray miss{ Geometry3D::Position{ 3.0f, 3.0f, 1.0f }, Vec3{ 0.0f, 0.0f, -1.0f } };
+        constexpr Geometry3D::Ray parallel{ Geometry3D::Position{ 0.5f, 0.5f, 1.0f }, Vec3{ 1.0f, 0.0f, 0.0f } };
+        constexpr Geometry3D::Triangle3P collinear{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f },
+                                                   Geometry3D::Position{ 1.0f, 0.0f, 0.0f },
+                                                   Geometry3D::Position{ 2.0f, 0.0f, 0.0f } };
+        Geometry3D::LinearTriangleIntersection hit{};
+        if (!Geometry3D::intersect(ray, triangle, hit))
+        {
+            return false;
+        }
+        if (!is_close(hit.t, 1.0f, 1e-5f) || !is_close(hit.u, 0.25f, 1e-5f) || !is_close(hit.v, 0.25f, 1e-5f)
+            || !same_bits(hit.point, Geometry3D::Position{ 0.5f, 0.5f, 0.0f }))
+        {
+            return false;
+        }
+        return Geometry3D::intersects(ray, triangle) && !Geometry3D::intersects(miss, triangle)
+            && !Geometry3D::intersects(parallel, triangle) && !Geometry3D::intersects(ray, collinear);
+    }());
+
+    // 3D 线性 × AABB：射线 / 线段 slab 区间与平行轴分离失败
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry3D::AABBMinMax box{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, Geometry3D::Position{ 2.0f, 2.0f, 2.0f } };
+        constexpr Geometry3D::Ray ray{ Geometry3D::Position{ -1.0f, 1.0f, 1.0f }, Vec3{ 1.0f, 0.0f, 0.0f } };
+        constexpr Geometry3D::Ray miss{ Geometry3D::Position{ -1.0f, 3.0f, 1.0f }, Vec3{ 1.0f, 0.0f, 0.0f } };
+        constexpr Geometry3D::Segment2P segment{ Geometry3D::Position{ -1.0f, 1.0f, 1.0f }, Geometry3D::Position{ 3.0f, 1.0f, 1.0f } };
+        Geometry3D::LinearInterval interval{};
+        if (!Geometry3D::intersect(ray, box, interval))
+        {
+            return false;
+        }
+        if (!(interval.t_near > 0.999f && interval.t_near < 1.001f)
+            || !(interval.t_far > 2.999f && interval.t_far < 3.001f))
+        {
+            return false;
+        }
+        if (!Geometry3D::intersect(segment, box, interval))
+        {
+            return false;
+        }
+        if (!(interval.t_near > 0.249f && interval.t_near < 0.251f)
+            || !(interval.t_far > 0.749f && interval.t_far < 0.751f))
+        {
+            return false;
+        }
+        return Geometry3D::intersects(ray, box) && Geometry3D::intersects(segment, box)
+            && !Geometry3D::intersects(miss, box);
+    }());
+
+    // 3D 线性 × OBB：轴表示 / 朝向表示结果一致，以及偏离失败
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry3D::OBBCenterAxes obb_a{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f },
+                                                   Vec3{ 1.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 1.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 1.0f },
+                                                   Vec3{ 1.0f, 1.0f, 1.0f } };
+        constexpr Geometry3D::OBBCenterHalfExtentOrientation obb_b{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, Quat{ 0.0f, 0.0f, 1.0f, 0.0f }, Vec3{ 1.0f, 1.0f, 1.0f } };
+        constexpr Geometry3D::Ray ray{ Geometry3D::Position{ -2.0f, 0.0f, 0.0f }, Vec3{ 1.0f, 0.0f, 0.0f } };
+        constexpr Geometry3D::Ray miss{ Geometry3D::Position{ -2.0f, 2.0f, 0.0f }, Vec3{ 1.0f, 0.0f, 0.0f } };
+        Geometry3D::LinearInterval interval_a{};
+        Geometry3D::LinearInterval interval_b{};
+        if (!Geometry3D::intersect(ray, obb_a, interval_a) || !Geometry3D::intersect(ray, obb_b, interval_b))
+        {
+            return false;
+        }
+        if (!(interval_a.t_near > 0.999f && interval_a.t_near < 1.001f)
+            || !(interval_a.t_far > 2.999f && interval_a.t_far < 3.001f))
+        {
+            return false;
+        }
+        return is_close(interval_a.t_near, interval_b.t_near, 1e-5f)
+            && is_close(interval_a.t_far, interval_b.t_far, 1e-5f)
+            && Geometry3D::intersects(ray, obb_a) && Geometry3D::intersects(ray, obb_b)
+            && !Geometry3D::intersects(miss, obb_a);
+    }());
+
+    // 3D 线性 × 球：穿过、相切与相离失败
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry3D::Sphere sphere{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, 1.0f };
+        constexpr Geometry3D::Line2P line{ Geometry3D::Position{ -2.0f, 0.0f, 0.0f }, Geometry3D::Position{ -1.0f, 0.0f, 0.0f } };
+        constexpr Geometry3D::Line2P tangent{ Geometry3D::Position{ 0.0f, 1.0f, 0.0f }, Geometry3D::Position{ 1.0f, 1.0f, 0.0f } };
+        constexpr Geometry3D::Line2P miss{ Geometry3D::Position{ 0.0f, 2.0f, 0.0f }, Geometry3D::Position{ 1.0f, 2.0f, 0.0f } };
+        Geometry3D::LinearInterval interval{};
+        if (!Geometry3D::intersect(line, sphere, interval))
+        {
+            return false;
+        }
+        if (!is_close(interval.t_near, 1.0f, 1e-5f) || !is_close(interval.t_far, 3.0f, 1e-5f))
+        {
+            return false;
+        }
+        if (!Geometry3D::intersect(tangent, sphere, interval)
+            || !is_close(interval.t_near, interval.t_far, 1e-5f))
+        {
+            return false;
+        }
+        return Geometry3D::intersects(line, sphere) && Geometry3D::intersects(tangent, sphere)
+            && !Geometry3D::intersects(miss, sphere);
+    }());
+
+    // 3D AABB × AABB：重叠、贴边相切、分开与退化失败
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry3D::AABBMinMax box_a{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, Geometry3D::Position{ 2.0f, 2.0f, 2.0f } };
+        constexpr Geometry3D::AABBMinMax box_b{ Geometry3D::Position{ 1.0f, 1.0f, 1.0f }, Geometry3D::Position{ 3.0f, 3.0f, 3.0f } };
+        constexpr Geometry3D::AABBMinMax touching{ Geometry3D::Position{ 2.0f, 0.0f, 0.0f }, Geometry3D::Position{ 3.0f, 1.0f, 1.0f } };
+        constexpr Geometry3D::AABBMinMax apart{ Geometry3D::Position{ 3.0f, 1.0f, 1.0f }, Geometry3D::Position{ 4.0f, 2.0f, 2.0f } };
+        constexpr Geometry3D::AABBMinMax degenerate{ Geometry3D::Position{ 1.0f, 1.0f, 1.0f }, Geometry3D::Position{ 0.0f, 0.0f, 0.0f } };
+        return Geometry3D::intersects(box_a, box_b) && Geometry3D::intersects(box_a, touching)
+            && !Geometry3D::intersects(box_a, apart) && !Geometry3D::intersects(box_a, degenerate);
+    }());
+
+    // 3D OBB × OBB：重叠、贴边相切、分开与退化失败
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry3D::OBBCenterAxes obb_a{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f },
+                                                   Vec3{ 1.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 1.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 1.0f },
+                                                   Vec3{ 1.0f, 1.0f, 1.0f } };
+        constexpr Geometry3D::OBBCenterAxes obb_b{ Geometry3D::Position{ 1.0f, 0.0f, 0.0f },
+                                                   Vec3{ 1.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 1.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 1.0f },
+                                                   Vec3{ 1.0f, 1.0f, 1.0f } };
+        constexpr Geometry3D::OBBCenterAxes touching{ Geometry3D::Position{ 0.0f, 0.0f, 2.0f },
+                                                      Vec3{ 1.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 1.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 1.0f },
+                                                      Vec3{ 1.0f, 1.0f, 1.0f } };
+        constexpr Geometry3D::OBBCenterAxes apart{ Geometry3D::Position{ 3.0f, 0.0f, 0.0f },
+                                                   Vec3{ 1.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 1.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 1.0f },
+                                                   Vec3{ 1.0f, 1.0f, 1.0f } };
+        constexpr Geometry3D::OBBCenterHalfExtentOrientation degenerate{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, Quat{ 0.0f, 0.0f, 0.0f, 0.0f }, Vec3{ 1.0f, 1.0f, 1.0f } };
+        return Geometry3D::intersects(obb_a, obb_b) && Geometry3D::intersects(obb_a, touching)
+            && !Geometry3D::intersects(obb_a, apart) && !Geometry3D::intersects(obb_a, degenerate);
+    }());
+
+    // 3D Sphere × Sphere：外切、分开与退化失败
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry3D::Sphere sphere_a{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, 1.0f };
+        constexpr Geometry3D::Sphere touching{ Geometry3D::Position{ 2.0f, 0.0f, 0.0f }, 1.0f };
+        constexpr Geometry3D::Sphere apart{ Geometry3D::Position{ 2.5f, 0.0f, 0.0f }, 1.0f };
+        constexpr Geometry3D::Sphere degenerate{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, 0.0f };
+        return Geometry3D::intersects(sphere_a, touching) && !Geometry3D::intersects(sphere_a, apart)
+            && !Geometry3D::intersects(sphere_a, degenerate);
+    }());
+
+    // 3D Sphere × AABB：贴面相交与分开
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry3D::Sphere sphere{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, 1.0f };
+        constexpr Geometry3D::AABBMinMax touching{ Geometry3D::Position{ 1.0f, 0.0f, 0.0f }, Geometry3D::Position{ 2.0f, 1.0f, 1.0f } };
+        constexpr Geometry3D::AABBMinMax apart{ Geometry3D::Position{ 1.5f, 0.0f, 0.0f }, Geometry3D::Position{ 2.0f, 1.0f, 1.0f } };
+        return Geometry3D::intersects(sphere, touching) && !Geometry3D::intersects(sphere, apart);
+    }());
+
+    // 3D Sphere × OBB：贴面相交与分开
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry3D::Sphere sphere{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, 1.0f };
+        constexpr Geometry3D::OBBCenterAxes touching{ Geometry3D::Position{ 1.0f, 0.0f, 0.0f },
+                                                      Vec3{ 1.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 1.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 1.0f },
+                                                      Vec3{ 0.5f, 0.5f, 0.5f } };
+        constexpr Geometry3D::OBBCenterAxes apart{ Geometry3D::Position{ 2.0f, 0.0f, 0.0f },
+                                                   Vec3{ 1.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 1.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 1.0f },
+                                                   Vec3{ 0.5f, 0.5f, 0.5f } };
+        return Geometry3D::intersects(sphere, touching) && !Geometry3D::intersects(sphere, apart);
+    }());
+
+    // 3D Sphere × Plane：相切、分开与 NormalAndOffset 表示
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry3D::Sphere sphere{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, 1.0f };
+        constexpr Geometry3D::PlanePN tangent{ Geometry3D::Position{ 0.0f, 0.0f, 1.0f }, Vec3{ 0.0f, 0.0f, 1.0f } };
+        constexpr Geometry3D::PlanePN apart{ Geometry3D::Position{ 0.0f, 0.0f, 1.5f }, Vec3{ 0.0f, 0.0f, 1.0f } };
+        constexpr Geometry3D::PlaneNO offset_tangent{ Vec3{ 0.0f, 0.0f, 1.0f }, -1.0f };
+        return Geometry3D::intersects(sphere, tangent) && Geometry3D::intersects(sphere, offset_tangent)
+            && !Geometry3D::intersects(sphere, apart);
+    }());
+
+    // 3D Plane × Triangle：全侧分开、跨过平面与同侧退化
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry3D::PlanePN plane{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 1.0f } };
+        constexpr Geometry3D::Triangle3P above{ Geometry3D::Position{ 0.0f, 0.0f, 1.0f },
+                                               Geometry3D::Position{ 1.0f, 0.0f, 1.0f },
+                                               Geometry3D::Position{ 0.0f, 1.0f, 1.0f } };
+        constexpr Geometry3D::Triangle3P crossing{ Geometry3D::Position{ 0.0f, 0.0f, 1.0f },
+                                                  Geometry3D::Position{ 1.0f, 0.0f, -1.0f },
+                                                  Geometry3D::Position{ 0.0f, 1.0f, 0.0f } };
+        return Geometry3D::intersects(plane, crossing) && !Geometry3D::intersects(plane, above);
+    }());
+
+    // 3D Plane × AABB：跨过、相切与分开
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry3D::PlanePN plane{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 1.0f } };
+        constexpr Geometry3D::AABBMinMax crossing{ Geometry3D::Position{ 0.0f, 0.0f, -1.0f }, Geometry3D::Position{ 1.0f, 1.0f, 1.0f } };
+        constexpr Geometry3D::AABBMinMax touching{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, Geometry3D::Position{ 1.0f, 1.0f, 1.0f } };
+        constexpr Geometry3D::AABBMinMax apart{ Geometry3D::Position{ 0.0f, 0.0f, 0.5f }, Geometry3D::Position{ 1.0f, 1.0f, 1.5f } };
+        return Geometry3D::intersects(plane, crossing) && Geometry3D::intersects(plane, touching)
+            && !Geometry3D::intersects(plane, apart);
+    }());
+
+    // 退化输入返回 false 且不修改 out：2D 退化线段 × 线段
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry2D::Segment2P degenerate{ Geometry2D::Position{ 0.0f, 0.0f }, Geometry2D::Position{ 0.0f, 0.0f } };
+        constexpr Geometry2D::Segment2P segment{ Geometry2D::Position{ 0.0f, 0.0f }, Geometry2D::Position{ 1.0f, 0.0f } };
+        Geometry2D::LinearIntersection out{ 7.0f, 8.0f, Geometry2D::Position{ 9.0f, 9.0f } };
+        const bool result = Geometry2D::intersect(degenerate, segment, out);
+        return !result && out.t == 7.0f && out.s == 8.0f
+            && same_bits(out.point, Geometry2D::Position{ 9.0f, 9.0f })
+            && !Geometry2D::intersects(degenerate, segment);
+    }());
+
+    // 退化输入返回 false 且不修改 out：3D 退化三角形 × 射线
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry3D::Triangle3P collinear{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f },
+                                                   Geometry3D::Position{ 1.0f, 0.0f, 0.0f },
+                                                   Geometry3D::Position{ 2.0f, 0.0f, 0.0f } };
+        constexpr Geometry3D::Ray ray{ Geometry3D::Position{ 0.0f, 1.0f, 0.0f }, Vec3{ 0.0f, -1.0f, 0.0f } };
+        Geometry3D::LinearTriangleIntersection out{ 3.0f, 4.0f, 5.0f, Geometry3D::Position{ 6.0f, 7.0f, 8.0f } };
+        const bool result = Geometry3D::intersect(ray, collinear, out);
+        return !result && out.t == 3.0f && out.u == 4.0f && out.v == 5.0f
+            && same_bits(out.point, Geometry3D::Position{ 6.0f, 7.0f, 8.0f })
+            && !Geometry3D::intersects(ray, collinear);
+    }());
+
+    // 退化输入返回 false 且不修改 out：零半径球 × 射线
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry3D::Sphere degenerate{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, 0.0f };
+        constexpr Geometry3D::Ray ray{ Geometry3D::Position{ -1.0f, 0.0f, 0.0f }, Vec3{ 1.0f, 0.0f, 0.0f } };
+        Geometry3D::LinearInterval out{ 7.0f, 8.0f };
+        const bool result = Geometry3D::intersect(ray, degenerate, out);
+        return !result && out.t_near == 7.0f && out.t_far == 8.0f
+            && !Geometry3D::intersects(ray, degenerate);
+    }());
+
+    // 参数夹取：线段端点在容差内越过平面时夹到定义域边界并视为命中，超出容差失败
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry3D::PlanePN plane{ Geometry3D::Position{ 0.0f, 0.0f, 1.0f }, Vec3{ 0.0f, 0.0f, 1.0f } };
+        constexpr Geometry3D::Segment2P near_start{ Geometry3D::Position{ 0.0f, 0.0f, 1.0000005f },
+                                                   Geometry3D::Position{ 0.0f, 0.0f, 2.0f } };
+        constexpr Geometry3D::Segment2P near_end{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f },
+                                                 Geometry3D::Position{ 0.0f, 0.0f, 0.9999995f } };
+        constexpr Geometry3D::Segment2P outside{ Geometry3D::Position{ 0.0f, 0.0f, 1.000002f },
+                                                 Geometry3D::Position{ 0.0f, 0.0f, 2.0f } };
+        Geometry3D::LinearIntersection hit{};
+        if (!Geometry3D::intersect(near_start, plane, hit))
+        {
+            return false;
+        }
+        if (hit.t != 0.0f || !same_bits(hit.point, Geometry3D::Position{ 0.0f, 0.0f, 1.0000005f }))
+        {
+            return false;
+        }
+        if (!Geometry3D::intersect(near_end, plane, hit))
+        {
+            return false;
+        }
+        if (hit.t != 1.0f || !same_bits(hit.point, Geometry3D::Position{ 0.0f, 0.0f, 0.9999995f }))
+        {
+            return false;
+        }
+        return !Geometry3D::intersect(outside, plane, hit);
     }());
 } // namespace ID::Math::Detail

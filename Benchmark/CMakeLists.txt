@@ -6,7 +6,7 @@ project(Benchmark)
 set(BENCHMARK_REPORT_FILE "${CMAKE_CURRENT_SOURCE_DIR}/report.txt"
     CACHE FILEPATH "官方报告路径（绝对路径）")
 
-# 链接形态按目标实际类型派生（同一构建树内的单一来源），三种被测插件并列写进报告头：
+# 链接形态按目标实际类型派生（同一构建树内的单一来源），各被测插件并列写进报告头：
 # 多个插件的形态不同，一个笼统的 SHARED/STATIC 会把形态写错
 function(benchmark_link_form out_var target_name)
     if(TARGET ${target_name})
@@ -26,8 +26,9 @@ endfunction()
 benchmark_link_form(BENCHMARK_IDWINDOW_FORM IDWindow)
 benchmark_link_form(BENCHMARK_IDLOG_FORM IDLog)
 benchmark_link_form(BENCHMARK_IDJSON_FORM IDJson)
+benchmark_link_form(BENCHMARK_IDMATH_FORM IDMath)
 
-set(BENCHMARK_LINK_MODE "IDWindow=${BENCHMARK_IDWINDOW_FORM},IDLog=${BENCHMARK_IDLOG_FORM},IDJson=${BENCHMARK_IDJSON_FORM}"
+set(BENCHMARK_LINK_MODE "IDWindow=${BENCHMARK_IDWINDOW_FORM},IDLog=${BENCHMARK_IDLOG_FORM},IDJson=${BENCHMARK_IDJSON_FORM},IDMath=${BENCHMARK_IDMATH_FORM}"
     CACHE STRING "被测插件的链接形态（报告头用；由目标实际类型派生）")
 
 if(CMAKE_INTERPROCEDURAL_OPTIMIZATION)
@@ -111,12 +112,14 @@ target_include_directories(Benchmark
 # 被测插件按普通库方式消费：公开头 + CMake 目标（不经过 ID 的生成接线，也不依赖运行期服务槽）
 # IDJson 是 STATIC：公开头 + 目标直接链接；它自己的 IDLog 依赖以 LINK_ONLY 传递，这里不重复声明形式
 # IDWindow 的链接形态由它自己的选项 IDWINDOW_BUILD_SHARED 决定，本文件不改该选项，只按现有目标链接
+# IDMath 是 STATIC：公开头路径与 IDCommonHeaders 由它自己 PUBLIC 导出，这里不重复声明
 target_link_libraries(Benchmark
     PRIVATE
         IDCommonHeaders
         IDLog
         IDJson
         IDWindow
+        IDMath
         # ID 工具的核心库（STATIC）：Benchmark 经它的 PUBLIC include 取到 ID/src 下的 cmake/... 头
         IDCore
 )
