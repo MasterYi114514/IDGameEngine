@@ -14,8 +14,14 @@
  *    `tol = kGeometryRelativeEpsilon * max(1, |scale|)`；`scale` 由各函数按自己参与计算的全部
  *    输入数值取绝对值最大者，具体构成写在各函数的文档块里。
  *
- *  本文件没有对应的 `Detail/XxxImpl.hpp`：内容只有三个常量与一个一行式内联函数，定义直接留在本头。
+ *  本文件没有对应的 `Detail/XxxImpl.hpp`：内容只有三个常量、一个一行式内联函数与共享的侧分类枚举，
+ *  定义直接留在本头。
+ *
+ *  侧分类枚举 `PlaneSide` 放在本头是几何层的共享词汇：3D `Plane` 与 2D 线性图元的 `side_of` 共用
+ *  同一套“负侧 / 在边界上 / 正侧”取值，避免 2D / 3D 的公开头互相依赖。
  */
+
+#include <cstdint>
 
 #include "IDMathCore.hpp"
 #include "IDMath/Calculation/ScalarCalc.hpp"
@@ -25,6 +31,21 @@
 
 namespace ID::Math
 {
+    /**
+     *  @brief 平面 / 2D 线性图元相对给定点的侧分类
+     *  @note 3D `Plane` 的 `side_of` 与 2D `Line` / `Ray` / `Segment` 的 `side_of` 共用本枚举；
+     *        2D 下 `OnPlane` 表示点落在该线性图元所在直线上（`|signed_distance| <= tolerance`）。
+     *        `signed_distance` 为正侧即法向（2D 为方向左侧）指向的一侧。
+     */
+    enum class PlaneSide : std::uint8_t
+    {
+        Negative = 0,   // 负侧
+        OnPlane  = 1,   // 边界容差内（2D：落在所在直线上）
+        Positive = 2,   // 正侧（法向 / 2D 方向左侧）
+    };
+
+    static_assert(sizeof(PlaneSide) == sizeof(std::uint8_t), "PlaneSide 的底层类型必须是 std::uint8_t");
+
     // 几何退化判据（长度 / 法向模 / 朝向四元数的模）：|v| <= kGeometryZeroTolerance，等价平方阈值；
     // Circle / Sphere 的半径不套用本判据，另按 !(radius > 0) 判定
     inline constexpr float kGeometryZeroTolerance = 1e-6f;

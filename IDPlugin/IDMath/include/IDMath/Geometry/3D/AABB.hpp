@@ -13,7 +13,9 @@
  *  - `CenterAndHalfExtent`：`half_extent` 是逐轴半尺寸，合法前提是非负；
  *  - 两种表示之间的换算由 `Calculation/Geometry/AABBCalc.hpp` 的 `convert_structure` 提供。
  *
- *  前置条件：上述合法前提都不校验。
+ *  前置条件：`min <= max`、半尺寸非负与分量有限都是调用方前提，不校验；
+ *  退化判据：任一轴 `!(min_i <= max_i)`（`CenterAndHalfExtent` 等价于半尺寸 `!(half_extent_i >= 0)`）
+ *  或任一分量含 NaN / ±Inf 时为退化。
  *
  *  本类型只承载数据：不带成员函数、不做校验，也不提供包含 / 相交 / 合并等图元运算。
  */

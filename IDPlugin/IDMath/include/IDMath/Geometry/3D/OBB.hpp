@@ -17,8 +17,9 @@
  *    `axis_x` / `axis_y` / `axis_z`；
  *  - 两种表示之间的换算由 `Calculation/Geometry/OBBCalc.hpp` 的 `convert_structure` 提供。
  *
- *  前置条件：轴未单位化、三轴非正交、`half_extent` 为负都不校验；
+ *  前置条件：轴正交、单位长度、`half_extent` 非负与分量有限都不校验（调用方前提）；
  *  `CenterAndAxes → CenterHalfExtentOrientation` 要求三轴是正交右手单位基，非正交输入的结果未定义。
+ *  退化判据只覆盖半尺寸非负、轴 / 朝向四元数长度与分量有限性。
  *
  *  本类型只承载数据：不带成员函数、不做校验，也不提供包含 / 相交等图元运算。
  */

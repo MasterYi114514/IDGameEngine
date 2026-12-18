@@ -15,8 +15,10 @@
  *    不另行约定，由使用方按自己的场景约定解释；
  *  - 两种表示之间的换算由 `Calculation/Geometry/PlaneCalc.hpp` 的 `convert_structure` 提供。
  *
- *  前置条件：`normal` 为零向量属退化输入，不校验；此时 `NormalAndOffset → PointAndNormal`
- *  按浮点语义产生 NaN 分量（数据层没有失败通道，调用方保证 `normal` 非零）。
+ *  前置条件与退化：`normal` 为零向量或任一分量含 NaN / ±Inf 属退化输入，不校验；
+ *  `PointAndNormal` 还要求 `point` 分量有限、`NormalAndOffset` 要求 `offset` 有限；
+ *  `NormalAndOffset → PointAndNormal` 在零法向下按浮点语义产生 NaN 分量
+ *  （数据层没有失败通道，调用方保证 `normal` 非零）。
  *
  *  本类型只承载数据：不带成员函数、不做校验，也不提供点到平面距离 / 相交等图元运算。
  */

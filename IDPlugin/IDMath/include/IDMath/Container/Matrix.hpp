@@ -69,7 +69,7 @@ namespace ID::Math
             : m_data{ static_cast<ValueType>(std::forward<Args>(args))... } { }
 
         // 逐行构造，按自上而下的顺序传入 R 个行向量
-        template <typename... Args> requires (sizeof...(Args) == R && (std::is_same_v<std::decay_t<Args>, RowType> && ...))
+        template <typename... Args> requires (sizeof...(Args) == R && (std::is_same_v<std::decay_t<Args>, typename Matrix<T, R, C>::RowType> && ...))
         explicit constexpr Matrix(Args&&... rows) noexcept;
 
     public:
@@ -81,10 +81,11 @@ namespace ID::Math
         ID_FORCEINLINE constexpr const ValueType* operator[](std::size_t row) const noexcept { return m_data + row * C; }
         ID_FORCEINLINE constexpr ValueType* operator[](std::size_t row) noexcept { return m_data + row * C; }
 
-        // 取整行 / 整列 / 设置整行
+        // 取整行 / 整列 / 设置整行 / 设置整列
         ID_FORCEINLINE constexpr RowType    row(std::size_t index) const noexcept;
         ID_FORCEINLINE constexpr ColumnType column(std::size_t index) const noexcept;
         ID_FORCEINLINE constexpr void       set_row(std::size_t index, const RowType& value) noexcept;
+        ID_FORCEINLINE constexpr void       set_column(std::size_t index, const ColumnType& value) noexcept;
 
         // 获取原始数据指针（行优先连续存储）
         ID_FORCEINLINE constexpr const ValueType* data() const noexcept { return m_data; }
@@ -105,6 +106,14 @@ namespace ID::Math
         static constexpr std::size_t cols() noexcept { return C; }
 
     public:
+        /**
+         *  @brief 逐元素精确相等（`==`）
+         *  @return 全部元素逐位相等返回 `true`；任一元素是 NaN 时返回 `false`（NaN 不等于自身）
+         */
+        ID_FORCEINLINE constexpr bool operator==(const Matrix& other) const noexcept;
+
+        ID_FORCEINLINE constexpr bool operator!=(const Matrix& other) const noexcept;
+
         // 加减运算
         constexpr Matrix  operator+(const Matrix& other) const noexcept;
         constexpr Matrix& operator+=(const Matrix& other) noexcept;
@@ -148,6 +157,42 @@ namespace ID::Math
         // 求逆的便捷形式：奇异时返回零矩阵（老行为），需要判断失败请用 invert()
         constexpr Matrix inverted() const noexcept requires (R == C);
 
+        /**
+         *  @brief 余子式：删去第 row 行与第 col 列后的子矩阵行列式乘以 `(-1)^(row+col)`
+         *  @param row 被删的行下标，`0 <= row < R`
+         *  @param col 被删的列下标，`0 <= col < C`
+         *  @return 带符号的余子式；2 / 3 / 4 阶用显式公式，更大阶取子矩阵行列式
+         *  @note 仅方阵且阶数 >= 2；1x1 没有余子式（子式是 0x0 行列式）
+         */
+        constexpr ValueType cofactor(std::size_t row, std::size_t col) const noexcept requires (R == C && R >= 2);
+
+        /**
+         *  @brief 伴随矩阵：余子式矩阵的转置
+         *  @return 满足 `M * adjugate(M) == det(M) * I` 的矩阵；1x1 的伴随矩阵是 `[1]`
+         *  @note 仅方阵；与 `inverted()` 的区别是失败语义、不除以行列式
+         */
+        constexpr Matrix adjugate() const noexcept requires (R == C);
+
+        /**
+         *  @brief 列 Gram–Schmidt 正交化后单位化（写入调用方提供的对象）
+         *  @param out 成功时写入正交化结果；**失败时不修改**（调用方复用已有对象，热路径避免可选类型构造）
+         *  @return 每一列在正交化后的长度平方都大于 `Vector::kZeroToleranceSquared` 时返回 `true`；
+         *          任一列退化（零列或与前面的列线性相关）返回 `false`
+         *  @note 仅方阵；列序保持不变，输出的列两两正交且单位长度；`out` 可以与 `*this` 是同一个对象
+         */
+        constexpr bool try_orthonormalize(Matrix& out) const noexcept requires (R == C);
+
+        // 就地正交化：失败时不修改 `*this`
+        constexpr bool try_orthonormalize() noexcept requires (R == C);
+
+        /**
+         *  @brief 正交性判定：列两两正交且单位长度
+         *  @param tolerance 容差：每列长度与 1 之差、每对列的点积绝对值都不超过它
+         *  @return 全部满足返回 `true`；任一元素为 NaN 时返回 `false`
+         *  @note 仅方阵；容差按传入值，不另外乘以矩阵尺度
+         */
+        constexpr bool is_orthogonal(ValueType tolerance) const noexcept requires (R == C);
+
         // 单位矩阵与零矩阵
         static constexpr Matrix identity() noexcept requires (R == C);
         static constexpr Matrix zero() noexcept { return Matrix{}; }
@@ -177,6 +222,18 @@ namespace ID::Math
     using Mat2d = Matrix<double, 2, 2>;
     using Mat3d = Matrix<double, 3, 3>;
     using Mat4d = Matrix<double, 4, 4>;
+
+    // 数乘的对称形式：scalar * matrix，等价于 matrix * scalar
+    template <typename T, std::size_t R, std::size_t C> requires IsDecimal<T>
+    constexpr Matrix<T, R, C> operator*(T scalar, const Matrix<T, R, C>& matrix) noexcept;
+
+    /**
+     *  @brief 逐元素近似相等：`|a(r,c) - b(r,c)| <= tolerance`
+     *  @return 全部元素满足不等式返回 `true`；任一元素为 NaN 时返回 `false`
+     *  @note 容差是绝对值，不乘矩阵尺度；需要相对容差时由调用方按尺度自行给出
+     */
+    template <typename T, std::size_t R, std::size_t C> requires IsDecimal<T>
+    constexpr bool approx_equal(const Matrix<T, R, C>& a, const Matrix<T, R, C>& b, T tolerance) noexcept;
 } // namespace ID::Math
 
 // 成员函数的模板定义放在 Detail/MatrixImpl.hpp 中，在此包含以保证 Matrix.hpp 自包含。

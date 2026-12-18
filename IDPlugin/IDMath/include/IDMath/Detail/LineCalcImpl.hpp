@@ -7,7 +7,11 @@
  *  二维的垂直关系与 `Geometry/2D/Line.hpp` 的约定一致：逆时针 90° 得到法向，
  *  顺时针 90° 由法向还原方向。
  *
- *  容差口径来自 `GeometryTolerance.hpp`：退化判据用零容差平方，边界包含用 `geometry_tolerance(scale)`。
+ *  D6 语义：退化（零方向 / 非有限分量）或非有限输入统一走失败通道——`contains` 返回 `false`，
+ *  其余数值 / 图元查询返回 NaN 分量。
+ *
+ *  容差口径来自 `GeometryTolerance.hpp`：退化判据用零容差平方与分量有限性，
+ *  边界包含用 `geometry_tolerance(scale)`，`scale` 由 `Detail/GeoCalcCommon.hpp` 的 `geo_calc_scale` 计算。
  *
  *  谁能包含它：只允许对应的公开头 `IDMath/Calculation/Geometry/LineCalc.hpp` 在**末尾**包含。
  */
@@ -18,11 +22,10 @@
 #include "IDMath/Geometry/3D/Line.hpp"
 #include "IDMath/Calculation/Geometry/LineCalc.hpp"
 #include "IDMath/Calculation/Geometry/GeometryTolerance.hpp"
+#include "IDMath/Detail/GeoCalcCommon.hpp"
 #include "IDMath/Detail/GeoCalcChecker.hpp"
 
-#include <cstddef>
 #include <limits>
-#include <type_traits>
 
 namespace ID::Math::Detail
 {
@@ -36,43 +39,6 @@ namespace ID::Math::Detail
     ID_FORCEINLINE constexpr Vec2 line_cw_perpendicular(const Vec2& value) noexcept
     {
         return Vec2{ value[1], -value[0] };
-    }
-
-    /**
-     *  @brief 该次调用参与计算的全部输入数值的绝对值最大值（`geometry_tolerance` 的 `scale` 口径）
-     *  @param values 各输入：标量按自身绝对值，可下标类型（`Vec2` / `Vec3` / `Position`）按全部分量
-     *  @return 最大绝对值；全零输入返回 `0`
-     *  @note 各 `XxxCalcImpl.hpp` 各自持有一份：不新建 `Detail/` 实现头，公开头之间也不互相依赖
-     */
-    template <typename... ValueTypes>
-    ID_FORCEINLINE constexpr float line_calc_scale(const ValueTypes&... values) noexcept
-    {
-        float scale = 0.0f;
-        const auto accumulate = [&scale](const auto& value) constexpr noexcept
-        {
-            using PlainType = std::remove_cvref_t<decltype(value)>;
-            if constexpr (std::is_arithmetic_v<PlainType>)
-            {
-                const float magnitude = abs(static_cast<float>(value));
-                if (magnitude > scale)
-                {
-                    scale = magnitude;
-                }
-            }
-            else
-            {
-                for (std::size_t i = 0; i < PlainType::kDimension; ++i)
-                {
-                    const float magnitude = abs(static_cast<float>(value[i]));
-                    if (magnitude > scale)
-                    {
-                        scale = magnitude;
-                    }
-                }
-            }
-        };
-        (accumulate(values), ...);
-        return scale;
     }
 } // namespace ID::Math::Detail
 
@@ -123,46 +89,93 @@ namespace ID::Math::Geometry2D
     {
         if constexpr (DataStructure == LineDataStructure::TwoPoints)
         {
+            if (!::ID::Math::Detail::geo_all_finite(line.first, line.second))
+            {
+                return true;
+            }
             return !((line.second - line.first).length_squared() > kGeometryZeroToleranceSquared);
         }
         else if constexpr (DataStructure == LineDataStructure::PointAndDirection)
         {
+            if (!::ID::Math::Detail::geo_all_finite(line.point, line.direction))
+            {
+                return true;
+            }
             return !(line.direction.length_squared() > kGeometryZeroToleranceSquared);
         }
         else
         {
             // PointAndNormal：法向与方向等长，判法向即可
+            if (!::ID::Math::Detail::geo_all_finite(line.point, line.normal))
+            {
+                return true;
+            }
             return !(line.normal.length_squared() > kGeometryZeroToleranceSquared);
         }
     }
 
     template <LineDataStructure DataStructure>
-    ID_FORCEINLINE constexpr Position closest_point(const Line<DataStructure>& line, const Position& point) noexcept
+    ID_FORCEINLINE constexpr Position origin_of(const Line<DataStructure>& line) noexcept
     {
-        if (is_degenerate(line))
+        if constexpr (DataStructure == LineDataStructure::TwoPoints)
+        {
+            return line.first;
+        }
+        else
+        {
+            return line.point;
+        }
+    }
+
+    template <LineDataStructure DataStructure>
+    ID_FORCEINLINE constexpr Vec2 direction_of(const Line<DataStructure>& line) noexcept
+    {
+        if constexpr (DataStructure == LineDataStructure::TwoPoints)
+        {
+            return line.second - line.first;
+        }
+        else if constexpr (DataStructure == LineDataStructure::PointAndDirection)
+        {
+            return line.direction;
+        }
+        else
+        {
+            return ::ID::Math::Detail::line_cw_perpendicular(line.normal);
+        }
+    }
+
+    template <LineDataStructure DataStructure>
+    ID_FORCEINLINE constexpr Position point_at(const Line<DataStructure>& line, float t) noexcept
+    {
+        if (is_degenerate(line) || !::ID::Math::Detail::geo_value_is_finite(t))
         {
             const float nan_value = std::numeric_limits<float>::quiet_NaN();
             return Position{ nan_value, nan_value };
         }
+        return origin_of(line) + direction_of(line) * t;
+    }
 
-        Position origin{};
-        Vec2 direction{};
-        if constexpr (DataStructure == LineDataStructure::TwoPoints)
+    template <LineDataStructure DataStructure>
+    ID_FORCEINLINE constexpr float parameter_of(const Line<DataStructure>& line, const Position& point) noexcept
+    {
+        if (is_degenerate(line) || !::ID::Math::Detail::geo_all_finite(point))
         {
-            origin = line.first;
-            direction = line.second - line.first;
+            return std::numeric_limits<float>::quiet_NaN();
         }
-        else if constexpr (DataStructure == LineDataStructure::PointAndDirection)
-        {
-            origin = line.point;
-            direction = line.direction;
-        }
-        else
-        {
-            origin = line.point;
-            direction = ::ID::Math::Detail::line_cw_perpendicular(line.normal);
-        }
+        const Vec2 direction = direction_of(line);
+        return (point - origin_of(line)).dot(direction) / direction.dot(direction);
+    }
 
+    template <LineDataStructure DataStructure>
+    ID_FORCEINLINE constexpr Position closest_point(const Line<DataStructure>& line, const Position& point) noexcept
+    {
+        if (is_degenerate(line) || !::ID::Math::Detail::geo_all_finite(point))
+        {
+            const float nan_value = std::numeric_limits<float>::quiet_NaN();
+            return Position{ nan_value, nan_value };
+        }
+        const Position origin = origin_of(line);
+        const Vec2 direction = direction_of(line);
         const float t = (point - origin).dot(direction) / direction.dot(direction);
         return origin + direction * t;
     }
@@ -170,8 +183,15 @@ namespace ID::Math::Geometry2D
     template <LineDataStructure DataStructure>
     ID_FORCEINLINE constexpr float distance_squared(const Line<DataStructure>& line, const Position& point) noexcept
     {
-        // 退化直线由 closest_point 的 NaN 分量传播出 NaN，不额外分支
-        return (point - closest_point(line, point)).length_squared();
+        if (is_degenerate(line) || !::ID::Math::Detail::geo_all_finite(point))
+        {
+            return std::numeric_limits<float>::quiet_NaN();
+        }
+        const Position origin = origin_of(line);
+        const Vec2 direction = direction_of(line);
+        const float t = (point - origin).dot(direction) / direction.dot(direction);
+        const Position nearest = origin + direction * t;
+        return (point - nearest).length_squared();
     }
 
     template <LineDataStructure DataStructure>
@@ -183,22 +203,76 @@ namespace ID::Math::Geometry2D
     template <LineDataStructure DataStructure>
     ID_FORCEINLINE constexpr bool contains(const Line<DataStructure>& line, const Position& point) noexcept
     {
+        if (is_degenerate(line) || !::ID::Math::Detail::geo_all_finite(point))
+        {
+            return false;
+        }
+
+        // 一次校验后直接算最近点距离平方，避免 contains→distance_squared→closest_point 的重复退化判定
+        const Position origin = origin_of(line);
+        const Vec2 direction = direction_of(line);
+        const float t = (point - origin).dot(direction) / direction.dot(direction);
+        const Position nearest = origin + direction * t;
+        const float distance_sq = (point - nearest).length_squared();
+
         float scale = 0.0f;
         if constexpr (DataStructure == LineDataStructure::TwoPoints)
         {
-            scale = ::ID::Math::Detail::line_calc_scale(line.first, line.second, point);
+            scale = ::ID::Math::Detail::geo_calc_scale(line.first, line.second, point);
         }
         else if constexpr (DataStructure == LineDataStructure::PointAndDirection)
         {
-            scale = ::ID::Math::Detail::line_calc_scale(line.point, line.direction, point);
+            scale = ::ID::Math::Detail::geo_calc_scale(line.point, line.direction, point);
         }
         else
         {
-            scale = ::ID::Math::Detail::line_calc_scale(line.point, line.normal, point);
+            scale = ::ID::Math::Detail::geo_calc_scale(line.point, line.normal, point);
         }
 
         const float tolerance = geometry_tolerance(scale);
-        return distance_squared(line, point) <= tolerance * tolerance;
+        return ::ID::Math::Detail::less_equal(distance_sq, tolerance * tolerance);
+    }
+
+    template <LineDataStructure DataStructure>
+    ID_FORCEINLINE constexpr float signed_distance(const Line<DataStructure>& line, const Position& point) noexcept
+    {
+        if (is_degenerate(line) || !::ID::Math::Detail::geo_all_finite(point))
+        {
+            return std::numeric_limits<float>::quiet_NaN();
+        }
+        const Vec2 direction = direction_of(line);
+        const Vec2 offset = point - origin_of(line);
+        // 二维叉积标量 cross(d, offset) = d.x * offset.y - d.y * offset.x，正值在方向左侧
+        const float cross_value = direction[0] * offset[1] - direction[1] * offset[0];
+        return cross_value / sqrt(direction.length_squared());
+    }
+
+    template <LineDataStructure DataStructure>
+    ID_FORCEINLINE constexpr Vec2 left_normal(const Line<DataStructure>& line) noexcept
+    {
+        if (is_degenerate(line))
+        {
+            const float nan_value = std::numeric_limits<float>::quiet_NaN();
+            return Vec2{ nan_value, nan_value };
+        }
+        const Vec2 direction = direction_of(line);
+        const float inverse_length = 1.0f / sqrt(direction.length_squared());
+        return Vec2{ -direction[1] * inverse_length, direction[0] * inverse_length };
+    }
+
+    template <LineDataStructure DataStructure>
+    ID_FORCEINLINE constexpr PlaneSide side_of(const Line<DataStructure>& line, const Position& point, float tolerance) noexcept
+    {
+        const float signed_value = signed_distance(line, point);
+        if (::ID::Math::Detail::less(tolerance, signed_value))
+        {
+            return PlaneSide::Positive;
+        }
+        if (::ID::Math::Detail::less(signed_value, -tolerance))
+        {
+            return PlaneSide::Negative;
+        }
+        return PlaneSide::OnPlane;
     }
 } // namespace ID::Math::Geometry2D
 
@@ -224,36 +298,80 @@ namespace ID::Math::Geometry3D
     {
         if constexpr (DataStructure == LineDataStructure::TwoPoints)
         {
+            if (!::ID::Math::Detail::geo_all_finite(line.first, line.second))
+            {
+                return true;
+            }
             return !((line.second - line.first).length_squared() > kGeometryZeroToleranceSquared);
         }
         else
         {
+            if (!::ID::Math::Detail::geo_all_finite(line.point, line.direction))
+            {
+                return true;
+            }
             return !(line.direction.length_squared() > kGeometryZeroToleranceSquared);
         }
     }
 
     template <LineDataStructure DataStructure>
-    ID_FORCEINLINE constexpr Position closest_point(const Line<DataStructure>& line, const Position& point) noexcept
+    ID_FORCEINLINE constexpr Position origin_of(const Line<DataStructure>& line) noexcept
     {
-        if (is_degenerate(line))
+        if constexpr (DataStructure == LineDataStructure::TwoPoints)
+        {
+            return line.first;
+        }
+        else
+        {
+            return line.point;
+        }
+    }
+
+    template <LineDataStructure DataStructure>
+    ID_FORCEINLINE constexpr Vec3 direction_of(const Line<DataStructure>& line) noexcept
+    {
+        if constexpr (DataStructure == LineDataStructure::TwoPoints)
+        {
+            return line.second - line.first;
+        }
+        else
+        {
+            return line.direction;
+        }
+    }
+
+    template <LineDataStructure DataStructure>
+    ID_FORCEINLINE constexpr Position point_at(const Line<DataStructure>& line, float t) noexcept
+    {
+        if (is_degenerate(line) || !::ID::Math::Detail::geo_value_is_finite(t))
         {
             const float nan_value = std::numeric_limits<float>::quiet_NaN();
             return Position{ nan_value, nan_value, nan_value };
         }
+        return origin_of(line) + direction_of(line) * t;
+    }
 
-        Position origin{};
-        Vec3 direction{};
-        if constexpr (DataStructure == LineDataStructure::TwoPoints)
+    template <LineDataStructure DataStructure>
+    ID_FORCEINLINE constexpr float parameter_of(const Line<DataStructure>& line, const Position& point) noexcept
+    {
+        if (is_degenerate(line) || !::ID::Math::Detail::geo_all_finite(point))
         {
-            origin = line.first;
-            direction = line.second - line.first;
+            return std::numeric_limits<float>::quiet_NaN();
         }
-        else
-        {
-            origin = line.point;
-            direction = line.direction;
-        }
+        const Vec3 direction = direction_of(line);
+        return (point - origin_of(line)).dot(direction) / direction.dot(direction);
+    }
 
+    template <LineDataStructure DataStructure>
+    ID_FORCEINLINE constexpr Position closest_point(const Line<DataStructure>& line, const Position& point) noexcept
+    {
+        if (is_degenerate(line) || !::ID::Math::Detail::geo_all_finite(point))
+        {
+            const float nan_value = std::numeric_limits<float>::quiet_NaN();
+            return Position{ nan_value, nan_value, nan_value };
+        }
+        const Position origin = origin_of(line);
+        const Vec3 direction = direction_of(line);
         const float t = (point - origin).dot(direction) / direction.dot(direction);
         return origin + direction * t;
     }
@@ -261,8 +379,15 @@ namespace ID::Math::Geometry3D
     template <LineDataStructure DataStructure>
     ID_FORCEINLINE constexpr float distance_squared(const Line<DataStructure>& line, const Position& point) noexcept
     {
-        // 退化直线由 closest_point 的 NaN 分量传播出 NaN，不额外分支
-        return (point - closest_point(line, point)).length_squared();
+        if (is_degenerate(line) || !::ID::Math::Detail::geo_all_finite(point))
+        {
+            return std::numeric_limits<float>::quiet_NaN();
+        }
+        const Position origin = origin_of(line);
+        const Vec3 direction = direction_of(line);
+        const float t = (point - origin).dot(direction) / direction.dot(direction);
+        const Position nearest = origin + direction * t;
+        return (point - nearest).length_squared();
     }
 
     template <LineDataStructure DataStructure>
@@ -274,18 +399,29 @@ namespace ID::Math::Geometry3D
     template <LineDataStructure DataStructure>
     ID_FORCEINLINE constexpr bool contains(const Line<DataStructure>& line, const Position& point) noexcept
     {
+        if (is_degenerate(line) || !::ID::Math::Detail::geo_all_finite(point))
+        {
+            return false;
+        }
+
+        const Position origin = origin_of(line);
+        const Vec3 direction = direction_of(line);
+        const float t = (point - origin).dot(direction) / direction.dot(direction);
+        const Position nearest = origin + direction * t;
+        const float distance_sq = (point - nearest).length_squared();
+
         float scale = 0.0f;
         if constexpr (DataStructure == LineDataStructure::TwoPoints)
         {
-            scale = ::ID::Math::Detail::line_calc_scale(line.first, line.second, point);
+            scale = ::ID::Math::Detail::geo_calc_scale(line.first, line.second, point);
         }
         else
         {
-            scale = ::ID::Math::Detail::line_calc_scale(line.point, line.direction, point);
+            scale = ::ID::Math::Detail::geo_calc_scale(line.point, line.direction, point);
         }
 
         const float tolerance = geometry_tolerance(scale);
-        return distance_squared(line, point) <= tolerance * tolerance;
+        return ::ID::Math::Detail::less_equal(distance_sq, tolerance * tolerance);
     }
 } // namespace ID::Math::Geometry3D
 

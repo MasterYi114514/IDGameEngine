@@ -4,22 +4,28 @@
  *  本插件是“模板与 constexpr 留在头里、少量运行期实现放在 src”的混合形态，本 TU 只做两件事：
  *  1. 作为库目标的锚点翻译单元（插件构建要求每个目标至少有一个源文件）；
  *  2. 把 README 里承诺过的公开契约变成 `static_assert`：布局（`sizeof` / `alignof`）、
- *     平凡可拷贝、standard layout，以及“标量实现可在常量表达式里求值”（含标架往返
- *     与仿射求逆）；图元的数据表示同样按这三类断言固定，并额外断言
- *     `convert_structure` 的常量表达式往返；图元运算（退化判定、包围盒、包含、最近点、
- *     距离 / 面积 / 法线 / 重心坐标）与几何容差口径也在常量表达式里自检。
+ *     平凡可拷贝、standard layout，以及“标量实现可在常量表达式里求值”（含标量常量 / 角度
+ *     折回 / 分类、向量与四元数零安全入口、POD 载体、点与标架模板化、TRS 分解往返、
+ *     2D / 3D 齐次变换与法线矩阵、标架往返与仿射求逆）；图元的数据表示同样按这三类断言固定，
+ *     并额外断言 `convert_structure` 的常量表达式往返；图元运算（退化判定、包围盒、包含、
+ *     最近点、距离 / 面积 / 法线 / 重心坐标）、图元对最近点 / 距离（`ProximityResult` 与
+ *     2D / 3D 代表对）、图元相交的结果类型 / 三态富结果与常量表达式代表例、`Frustum` 查询 /
+ *     相交 / 距离与几何容差口径也在常量表达式里自检。
  *     这些承诺一旦被后来的改动破坏，在构建库的时候就会先失败，
  *     而不是等到消费者在别的配置下踩坑。
  *
  *  真正的运行期实现只有 `src/Container/Quaternion.cpp`：`from_axis_angle` /
- *  `from_euler_xyz` / `slerp`（依赖 sin/cos/acos），文件末尾为 `float` / `double`
- *  显式实例化。
+ *  `try_from_axis_angle` / `from_euler_xyz` / `slerp` / `angle_between` / `to_axis_angle` /
+ *  `to_euler_xyz` / `exp` / `log`（依赖 sin/cos/acos/atan2/exp），文件末尾为 `float` /
+ *  `double` 显式实例化。
  */
 
 #include "IDMath.hpp"
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <type_traits>
 #include <span>
 
@@ -1174,5 +1180,600 @@ namespace ID::Math::Detail
             return false;
         }
         return !Geometry3D::intersect(outside, plane, hit);
+    }());
+
+    // ---------------------------------------------------------------- 接口版本 8：标量 / 向量 / 四元数
+    static_assert(sizeof(PlaneSide) == sizeof(std::uint8_t));
+    static_assert(sizeof(AxisAngle<float>) == 16 && alignof(AxisAngle<float>) == alignof(float));
+    static_assert(sizeof(AxisAngle<double>) == 32 && alignof(AxisAngle<double>) == alignof(double));
+    static_assert(sizeof(EulerAngles<float>) == 12 && alignof(EulerAngles<float>) == alignof(float));
+    static_assert(sizeof(EulerAngles<double>) == 24 && alignof(EulerAngles<double>) == alignof(double));
+    static_assert(sizeof(TwistSwing<float>) == 32 && alignof(TwistSwing<float>) == 16);
+    static_assert(sizeof(TwistSwing<double>) == 64 && alignof(TwistSwing<double>) == 16);
+    static_assert(sizeof(OrthonormalBasis<float>) == 24 && alignof(OrthonormalBasis<float>) == alignof(float));
+    static_assert(sizeof(OrthonormalBasis<double>) == 48 && alignof(OrthonormalBasis<double>) == alignof(double));
+
+    static_assert(std::is_trivially_copyable_v<AxisAngle<float>> && std::is_standard_layout_v<AxisAngle<float>>);
+    static_assert(std::is_trivially_copyable_v<AxisAngle<double>> && std::is_standard_layout_v<AxisAngle<double>>);
+    static_assert(std::is_trivially_copyable_v<EulerAngles<float>> && std::is_standard_layout_v<EulerAngles<float>>);
+    static_assert(std::is_trivially_copyable_v<EulerAngles<double>> && std::is_standard_layout_v<EulerAngles<double>>);
+    static_assert(std::is_trivially_copyable_v<TwistSwing<float>> && std::is_standard_layout_v<TwistSwing<float>>);
+    static_assert(std::is_trivially_copyable_v<TwistSwing<double>> && std::is_standard_layout_v<TwistSwing<double>>);
+    static_assert(std::is_trivially_copyable_v<OrthonormalBasis<float>> && std::is_standard_layout_v<OrthonormalBasis<float>>);
+    static_assert(std::is_trivially_copyable_v<OrthonormalBasis<double>> && std::is_standard_layout_v<OrthonormalBasis<double>>);
+
+    // 标量：角度换算 / 折回值域与 NaN / 非有限向量返回 NaN / 单位化溢出失败且不写 out / twist_swing
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr float nan_value = std::numeric_limits<float>::quiet_NaN();
+        const float wrapped_nan = wrap_angle(nan_value);
+        if (!(wrapped_nan != wrapped_nan))
+        {
+            return false;
+        }
+        const float wrapped_pi = wrap_angle(kPi<float>);
+        if (!Detail::less(wrapped_pi, kPi<float>) || Detail::less(wrapped_pi, -kPi<float>))
+        {
+            return false;
+        }
+        const float wrapped_three = wrap_angle(3.5f);
+        if (!Detail::less(wrapped_three, kPi<float>) || Detail::less(wrapped_three, -kPi<float>))
+        {
+            return false;
+        }
+        if (!is_close(degrees_to_radians(180.0f), kPi<float>, 1e-6f))
+        {
+            return false;
+        }
+
+        const Vec2 perp = perpendicular_2d(Vec2{ nan_value, 0.0f });
+        if (!(perp[0] != perp[0]) || !(perp[1] != perp[1]))
+        {
+            return false;
+        }
+        const Vec2 projected = project_onto(Vec2{ nan_value, 1.0f }, Vec2{ 1.0f, 0.0f });
+        if (!(projected[0] != projected[0]) || !(projected[1] != projected[1]))
+        {
+            return false;
+        }
+        const Vec2 rejected = reject_from(Vec2{ 1.0f, nan_value }, Vec2{ 1.0f, 0.0f });
+        if (!(rejected[0] != rejected[0]) || !(rejected[1] != rejected[1]))
+        {
+            return false;
+        }
+        const OrthonormalBasis<float> empty_basis = orthonormal_basis(Vec3{ nan_value, 0.0f, 0.0f });
+        if (!(empty_basis.tangent[0] != empty_basis.tangent[0]) || !(empty_basis.bitangent[2] != empty_basis.bitangent[2]))
+        {
+            return false;
+        }
+
+        // NaN 输入走失败通道且不修改 out
+        Vec2 unchanged_vector{ 7.0f, 8.0f };
+        if (Vec2{ nan_value, 1.0f }.try_normalized(unchanged_vector))
+        {
+            return false;
+        }
+        if (unchanged_vector[0] != 7.0f || unchanged_vector[1] != 8.0f)
+        {
+            return false;
+        }
+
+        // twist_swing：奇异点（w == 0 且投影退化）回退 identity / q；w != 0 落容差带返回 NaN
+        constexpr Quat half_turn_x{ 0.0f, 1.0f, 0.0f, 0.0f };
+        const TwistSwing<float> singular = half_turn_x.twist_swing(Vec3{ 1.0f, 0.0f, 0.0f });
+        if (!(singular.twist == Quat::identity()) || !(singular.swing == half_turn_x))
+        {
+            return false;
+        }
+        const Quat narrow_band{ 0.0f, 1.0f, 0.0f, 1.0e-7f };
+        const TwistSwing<float> band = narrow_band.twist_swing(Vec3{ 1.0f, 0.0f, 0.0f });
+        return (band.twist.x() != band.twist.x()) && (band.swing.w() != band.swing.w());
+    }());
+
+    // ---------------------------------------------------------------- 接口版本 8：点 / 标架 / TRS / 矩阵计算
+    static_assert(sizeof(Geometry2D::Position) == 8 && alignof(Geometry2D::Position) == alignof(float));
+    static_assert(sizeof(Geometry2D::Positiond) == 16 && alignof(Geometry2D::Positiond) == alignof(double));
+    static_assert(sizeof(Geometry3D::Position) == 12 && alignof(Geometry3D::Position) == alignof(float));
+    static_assert(sizeof(Geometry3D::Positiond) == 24 && alignof(Geometry3D::Positiond) == alignof(double));
+    static_assert(sizeof(Geometry3D::Coordinate) == 32 && alignof(Geometry3D::Coordinate) == 16);
+    static_assert(sizeof(Geometry3D::Coordinated) == 64 && alignof(Geometry3D::Coordinated) == 16);
+    static_assert(sizeof(Trs<float>) == 48 && alignof(Trs<float>) == 16);
+    static_assert(sizeof(Trs<double>) == 96 && alignof(Trs<double>) == 16);
+
+    static_assert(std::is_trivially_copyable_v<Geometry2D::Positiond> && std::is_standard_layout_v<Geometry2D::Positiond>);
+    static_assert(std::is_trivially_copyable_v<Geometry3D::Positiond> && std::is_standard_layout_v<Geometry3D::Positiond>);
+    static_assert(std::is_trivially_copyable_v<Geometry3D::Coordinated> && std::is_standard_layout_v<Geometry3D::Coordinated>);
+    static_assert(std::is_trivially_copyable_v<Trs<float>> && std::is_standard_layout_v<Trs<float>>);
+    static_assert(std::is_trivially_copyable_v<Trs<double>> && std::is_standard_layout_v<Trs<double>>);
+
+    static_assert(kHomogeneousWTolerance == homogeneous_w_tolerance<float>());
+    static_assert((Geometry3D::Position{ 1.0f, 2.0f, 3.0f } * 2).y() == 4.0f);
+    static_assert(lerp(Geometry2D::Position{ 0.0f, 0.0f }, Geometry2D::Position{ 2.0f, 2.0f }, 0.5f).x() == 1.0f);
+
+    static_assert([]() constexpr noexcept -> bool {
+        // try_from_axes：右手基成功、左手基失败且不修改 out
+        Geometry3D::Coordinate frame{};
+        if (!Geometry3D::Coordinate::try_from_axes(Geometry3D::Position{ 1.0f, 2.0f, 3.0f },
+                                                   Vec3{ 1.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 1.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 1.0f }, frame))
+        {
+            return false;
+        }
+        if (frame.origin().x() != 1.0f || frame.orientation().w() != 1.0f)
+        {
+            return false;
+        }
+        Geometry3D::Coordinate sentinel{ Geometry3D::Position{ 9.0f, 9.0f, 9.0f }, Quat{ 0.0f, 0.0f, 1.0f, 0.0f } };
+        if (Geometry3D::Coordinate::try_from_axes(Geometry3D::Position{ 0.0f, 0.0f, 0.0f },
+                                                  Vec3{ 1.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 1.0f, 0.0f }, Vec3{ 0.0f, 0.0f, -1.0f }, sentinel))
+        {
+            return false;
+        }
+        if (sentinel.origin().x() != 9.0f || sentinel.orientation().z() != 1.0f)
+        {
+            return false;
+        }
+
+        // mirrored：位置 z 取反、朝向虚部 x / y 取反
+        const Geometry3D::Coordinate source{ Geometry3D::Position{ 1.0f, 2.0f, 3.0f }, Quat{ 0.0f, 0.0f, 1.0f, 0.0f } };
+        const Geometry3D::Coordinate mirrored = source.mirrored();
+        if (mirrored.origin().x() != 1.0f || mirrored.origin().y() != 2.0f || mirrored.origin().z() != -3.0f)
+        {
+            return false;
+        }
+        if (!(mirrored.orientation() == source.orientation()))
+        {
+            return false;
+        }
+
+        // TRS 复合 / 分解往返与失败通道
+        const Trs<float> trs{ Vec3{ 1.0f, 2.0f, 3.0f }, Quat{ 0.0f, 0.0f, 1.0f, 0.0f }, Vec3{ 2.0f, 3.0f, 4.0f } };
+        const Mat4 trs_matrix = compose_trs(trs);
+        Trs<float> decomposed{};
+        if (!try_decompose_trs(trs_matrix, decomposed))
+        {
+            return false;
+        }
+        const Mat4 rebuilt = compose_trs(decomposed);
+        for (std::size_t row = 0; row < 4; ++row)
+        {
+            for (std::size_t col = 0; col < 4; ++col)
+            {
+                if (!is_close(rebuilt(row, col), trs_matrix(row, col), 1e-5f))
+                {
+                    return false;
+                }
+            }
+        }
+        Trs<float> sentinel_trs{ Vec3{ 5.0f, 5.0f, 5.0f }, Quat::identity(), Vec3{ 6.0f, 6.0f, 6.0f } };
+        if (try_decompose_trs(scaling(Vec3{ 0.0f, 1.0f, 1.0f }), sentinel_trs))
+        {
+            return false;
+        }
+        if (sentinel_trs.translation[0] != 5.0f || sentinel_trs.scale[0] != 6.0f)
+        {
+            return false;
+        }
+        Mat4 non_affine = translation(Vec3{ 0.0f, 0.0f, 0.0f });
+        non_affine(3, 0) = 1.0f;
+        if (try_decompose_trs(non_affine, sentinel_trs))
+        {
+            return false;
+        }
+
+        // 2D / 3D 齐次变换、方向、齐次向量与法线矩阵
+        Geometry3D::Position point_out{};
+        if (!transform_point(translation(Vec3{ 0.0f, 0.0f, 5.0f }), Geometry3D::Position{ 1.0f, 2.0f, 3.0f }, point_out))
+        {
+            return false;
+        }
+        if (point_out.x() != 1.0f || point_out.y() != 2.0f || point_out.z() != 8.0f)
+        {
+            return false;
+        }
+        Geometry3D::Position unchanged_point{ 4.0f, 5.0f, 6.0f };
+        if (transform_point(Mat4{}, Geometry3D::Position{ 1.0f, 2.0f, 3.0f }, unchanged_point))
+        {
+            return false;
+        }
+        if (unchanged_point.x() != 4.0f || unchanged_point.z() != 6.0f)
+        {
+            return false;
+        }
+        Geometry2D::Position point2_out{};
+        if (!transform_point(translation_2d(Vec2{ 2.0f, 3.0f }), Geometry2D::Position{ 1.0f, 1.0f }, point2_out))
+        {
+            return false;
+        }
+        if (point2_out.x() != 3.0f || point2_out.y() != 4.0f)
+        {
+            return false;
+        }
+        const Vec3 direction = transform_direction(scaling(Vec3{ 2.0f, 3.0f, 4.0f }), Vec3{ 1.0f, 1.0f, 1.0f });
+        if (direction[0] != 2.0f || direction[1] != 3.0f || direction[2] != 4.0f)
+        {
+            return false;
+        }
+        const Vec2 direction2 = transform_direction(scaling_2d(Vec2{ 2.0f, 4.0f }), Vec2{ 1.0f, 1.0f });
+        if (direction2[0] != 2.0f || direction2[1] != 4.0f)
+        {
+            return false;
+        }
+        const Vector<float, 4> homogeneous = transform_homogeneous(translation(Vec3{ 1.0f, 2.0f, 3.0f }),
+                                                                   Vector<float, 4>{ 0.0f, 0.0f, 0.0f, 1.0f });
+        if (homogeneous[0] != 1.0f || homogeneous[1] != 2.0f || homogeneous[2] != 3.0f || homogeneous[3] != 1.0f)
+        {
+            return false;
+        }
+        Mat3 normal_matrix{};
+        if (!try_normal_matrix(scaling(Vec3{ 2.0f, 1.0f, 1.0f }), normal_matrix))
+        {
+            return false;
+        }
+        const Vec3 transformed_normal = transform_normal(normal_matrix, Vec3{ 1.0f, 0.0f, 0.0f });
+        if (transformed_normal[0] != 0.5f || transformed_normal[1] != 0.0f || transformed_normal[2] != 0.0f)
+        {
+            return false;
+        }
+        Mat3 normal_sentinel = Mat3::identity() * 3.0f;
+        if (try_normal_matrix(scaling(Vec3{ 0.0f, 1.0f, 1.0f }), normal_sentinel))
+        {
+            return false;
+        }
+        return normal_sentinel(0, 0) == 3.0f;
+    }());
+
+    // ---------------------------------------------------------------- 接口版本 8：图元对最近点 / 距离
+    static_assert(sizeof(Geometry2D::ProximityResult) == 28 && alignof(Geometry2D::ProximityResult) == alignof(float));
+    static_assert(sizeof(Geometry3D::ProximityResult) == 36 && alignof(Geometry3D::ProximityResult) == alignof(float));
+    static_assert(std::is_trivially_copyable_v<Geometry2D::ProximityResult>
+                  && std::is_standard_layout_v<Geometry2D::ProximityResult>);
+    static_assert(std::is_trivially_copyable_v<Geometry3D::ProximityResult>
+                  && std::is_standard_layout_v<Geometry3D::ProximityResult>);
+
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry2D::Segment2P segment_a{ Geometry2D::Position{ 0.0f, 0.0f }, Geometry2D::Position{ 1.0f, 0.0f } };
+        constexpr Geometry2D::Segment2P segment_b{ Geometry2D::Position{ 0.0f, 2.0f }, Geometry2D::Position{ 1.0f, 2.0f } };
+        const Geometry2D::ProximityResult apart = Geometry2D::closest_points(segment_a, segment_b);
+        if (apart.distance_squared != 4.0f)
+        {
+            return false;
+        }
+        if (apart.parameter_a < 0.0f || apart.parameter_a > 1.0f
+            || apart.parameter_b < 0.0f || apart.parameter_b > 1.0f)
+        {
+            return false;
+        }
+        // 参数由见证点重算，point_at(parameter) 与见证只在 1 ulp 量级一致
+        const Geometry2D::Position rebuilt_a = Geometry2D::point_at(segment_a, apart.parameter_a);
+        const Geometry2D::Position rebuilt_b = Geometry2D::point_at(segment_b, apart.parameter_b);
+        if (!is_close(rebuilt_a.x(), apart.point_a.x(), 1e-5f) || !is_close(rebuilt_a.y(), apart.point_a.y(), 1e-5f)
+            || !is_close(rebuilt_b.x(), apart.point_b.x(), 1e-5f) || !is_close(rebuilt_b.y(), apart.point_b.y(), 1e-5f))
+        {
+            return false;
+        }
+
+        // 相交：距离平方为 0、射线参数 >= 0、两侧见证为同一公共点
+        constexpr Geometry2D::Ray ray{ Geometry2D::Position{ 0.0f, 0.0f }, Vec2{ 1.0f, 0.0f } };
+        constexpr Geometry2D::Segment2P vertical{ Geometry2D::Position{ 2.0f, -1.0f }, Geometry2D::Position{ 2.0f, 1.0f } };
+        const Geometry2D::ProximityResult hit = Geometry2D::closest_points(ray, vertical);
+        if (hit.distance_squared != 0.0f)
+        {
+            return false;
+        }
+        if (!is_close(hit.parameter_a, 2.0f, 1e-5f) || !same_bits(hit.point_a, hit.point_b))
+        {
+            return false;
+        }
+
+        // 无参数图元侧参数为 NaN
+        constexpr Geometry2D::Circle circle_a{ Geometry2D::Position{ 0.0f, 0.0f }, 1.0f };
+        constexpr Geometry2D::Circle circle_b{ Geometry2D::Position{ 3.0f, 0.0f }, 1.0f };
+        const Geometry2D::ProximityResult circles = Geometry2D::closest_points(circle_a, circle_b);
+        if (circles.distance_squared != 1.0f)
+        {
+            return false;
+        }
+        if (!(circles.parameter_a != circles.parameter_a) || !(circles.parameter_b != circles.parameter_b))
+        {
+            return false;
+        }
+        if (!is_close(circles.point_a.x(), 1.0f, 1e-5f) || !is_close(circles.point_b.x(), 2.0f, 1e-5f))
+        {
+            return false;
+        }
+
+        // 重叠归 0 且见证为同一公共点
+        constexpr Geometry2D::AABBMinMax box_a{ Geometry2D::Position{ 0.0f, 0.0f }, Geometry2D::Position{ 2.0f, 2.0f } };
+        constexpr Geometry2D::AABBMinMax box_b{ Geometry2D::Position{ 1.0f, 1.0f }, Geometry2D::Position{ 3.0f, 3.0f } };
+        const Geometry2D::ProximityResult overlap = Geometry2D::closest_points(box_a, box_b);
+        if (overlap.distance_squared != 0.0f || !same_bits(overlap.point_a, overlap.point_b))
+        {
+            return false;
+        }
+
+        // 退化输入五字段全 NaN
+        constexpr Geometry2D::Segment2P degenerate{ Geometry2D::Position{ 0.0f, 0.0f }, Geometry2D::Position{ 0.0f, 0.0f } };
+        const Geometry2D::ProximityResult failed = Geometry2D::closest_points(degenerate, segment_a);
+        if (!(failed.distance_squared != failed.distance_squared))
+        {
+            return false;
+        }
+        if (!(failed.parameter_a != failed.parameter_a) || !(failed.parameter_b != failed.parameter_b))
+        {
+            return false;
+        }
+        return (failed.point_a.x() != failed.point_a.x()) && (failed.point_b.y() != failed.point_b.y());
+    }());
+
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry3D::Line2P line_a{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, Geometry3D::Position{ 1.0f, 0.0f, 0.0f } };
+        constexpr Geometry3D::Line2P line_b{ Geometry3D::Position{ 0.0f, 1.0f, 2.0f }, Geometry3D::Position{ 1.0f, 1.0f, 2.0f } };
+        const Geometry3D::ProximityResult parallel = Geometry3D::closest_points(line_a, line_b);
+        if (parallel.distance_squared != 5.0f)
+        {
+            return false;
+        }
+        const Geometry3D::Position rebuilt_a = Geometry3D::point_at(line_a, parallel.parameter_a);
+        const Geometry3D::Position rebuilt_b = Geometry3D::point_at(line_b, parallel.parameter_b);
+        if (!is_close(rebuilt_a.x(), parallel.point_a.x(), 1e-5f) || !is_close(rebuilt_a.y(), parallel.point_a.y(), 1e-5f)
+            || !is_close(rebuilt_a.z(), parallel.point_a.z(), 1e-5f)
+            || !is_close(rebuilt_b.x(), parallel.point_b.x(), 1e-5f) || !is_close(rebuilt_b.y(), parallel.point_b.y(), 1e-5f)
+            || !is_close(rebuilt_b.z(), parallel.point_b.z(), 1e-5f))
+        {
+            return false;
+        }
+
+        // 球 × 球内含：重叠归 0、两侧见证为同一公共点、参数 NaN
+        constexpr Geometry3D::Sphere sphere_a{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, 1.0f };
+        constexpr Geometry3D::Sphere sphere_b{ Geometry3D::Position{ 0.5f, 0.0f, 0.0f }, 1.0f };
+        const Geometry3D::ProximityResult overlap = Geometry3D::closest_points(sphere_a, sphere_b);
+        if (overlap.distance_squared != 0.0f || !same_bits(overlap.point_a, overlap.point_b))
+        {
+            return false;
+        }
+        if (!(overlap.parameter_a != overlap.parameter_a) || !(overlap.parameter_b != overlap.parameter_b))
+        {
+            return false;
+        }
+
+        // 退化输入五字段全 NaN
+        constexpr Geometry3D::Sphere degenerate{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, 0.0f };
+        const Geometry3D::ProximityResult failed = Geometry3D::closest_points(degenerate, sphere_a);
+        if (!(failed.distance_squared != failed.distance_squared) || !(failed.point_a.x() != failed.point_a.x()))
+        {
+            return false;
+        }
+        return (failed.parameter_a != failed.parameter_a) && (failed.parameter_b != failed.parameter_b);
+    }());
+
+    // ---------------------------------------------------------------- 接口版本 8：相交层三态富结果与结果布局
+    static_assert(sizeof(IntersectionState) == sizeof(std::uint8_t));
+    static_assert(sizeof(Geometry2D::LinearPairIntersection) == 40
+                  && alignof(Geometry2D::LinearPairIntersection) == alignof(float));
+    static_assert(sizeof(Geometry3D::LinearPairIntersection) == 48
+                  && alignof(Geometry3D::LinearPairIntersection) == alignof(float));
+    static_assert(sizeof(Geometry3D::PlanePairIntersection) == 28
+                  && alignof(Geometry3D::PlanePairIntersection) == alignof(float));
+    static_assert(std::is_trivially_copyable_v<Geometry2D::LinearPairIntersection>
+                  && std::is_standard_layout_v<Geometry2D::LinearPairIntersection>);
+    static_assert(std::is_trivially_copyable_v<Geometry3D::LinearPairIntersection>
+                  && std::is_standard_layout_v<Geometry3D::LinearPairIntersection>);
+    static_assert(std::is_trivially_copyable_v<Geometry3D::PlanePairIntersection>
+                  && std::is_standard_layout_v<Geometry3D::PlanePairIntersection>);
+
+    static_assert([]() constexpr noexcept -> bool {
+        constexpr Geometry2D::Line2P line_x{ Geometry2D::Position{ 0.0f, 0.0f }, Geometry2D::Position{ 4.0f, 0.0f } };
+        constexpr Geometry2D::Line2P line_y{ Geometry2D::Position{ 2.0f, -2.0f }, Geometry2D::Position{ 2.0f, 2.0f } };
+        const Geometry2D::LinearPairIntersection point_result = Geometry2D::intersect_pair(line_x, line_y);
+        if (point_result.state != IntersectionState::Point || point_result.distance_squared != 0.0f)
+        {
+            return false;
+        }
+        if (point_result.t_near != point_result.t_far || point_result.s_near != point_result.s_far)
+        {
+            return false;
+        }
+        if (!same_bits(point_result.point_a, Geometry2D::Position{ 2.0f, 0.0f }))
+        {
+            return false;
+        }
+
+        constexpr Geometry2D::Segment2P segment_a{ Geometry2D::Position{ 0.0f, 0.0f }, Geometry2D::Position{ 2.0f, 0.0f } };
+        constexpr Geometry2D::Segment2P segment_b{ Geometry2D::Position{ 1.0f, 0.0f }, Geometry2D::Position{ 3.0f, 0.0f } };
+        const Geometry2D::LinearPairIntersection overlap_result = Geometry2D::intersect_pair(segment_a, segment_b);
+        if (overlap_result.state != IntersectionState::Overlap)
+        {
+            return false;
+        }
+        if (overlap_result.t_near != 0.5f || overlap_result.t_far != 1.0f
+            || overlap_result.s_near != 0.0f || overlap_result.s_far != 0.5f)
+        {
+            return false;
+        }
+        const Geometry2D::LinearPairIntersection coincident_result = Geometry2D::intersect_pair(segment_a, segment_a);
+        if (coincident_result.state != IntersectionState::Coincident)
+        {
+            return false;
+        }
+
+        constexpr Geometry2D::Segment2P far_segment{ Geometry2D::Position{ 0.0f, 2.0f }, Geometry2D::Position{ 2.0f, 2.0f } };
+        const Geometry2D::LinearPairIntersection none_result = Geometry2D::intersect_pair(segment_a, far_segment);
+        if (none_result.state != IntersectionState::None || none_result.distance_squared != 4.0f)
+        {
+            return false;
+        }
+
+        // 3D 线性两两：唯一交点富结果
+        constexpr Geometry3D::Line2P x_axis{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, Geometry3D::Position{ 1.0f, 0.0f, 0.0f } };
+        constexpr Geometry3D::Line2P y_axis{ Geometry3D::Position{ 0.0f, -1.0f, 0.0f }, Geometry3D::Position{ 0.0f, 1.0f, 0.0f } };
+        const Geometry3D::LinearPairIntersection crossing = Geometry3D::intersect_pair(x_axis, y_axis);
+        if (crossing.state != IntersectionState::Point || crossing.distance_squared != 0.0f)
+        {
+            return false;
+        }
+        if (!same_bits(crossing.point_a, Geometry3D::Position{ 0.0f, 0.0f, 0.0f })
+            || !is_close(crossing.s_near, 0.5f, 1e-5f))
+        {
+            return false;
+        }
+
+        // Plane × Plane：交线 / 平行 / 重合
+        constexpr Geometry3D::PlanePN plane_xy{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 1.0f } };
+        constexpr Geometry3D::PlanePN plane_xz{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 1.0f, 0.0f } };
+        const Geometry3D::PlanePairIntersection plane_line = Geometry3D::intersect_pair(plane_xy, plane_xz);
+        if (plane_line.state != IntersectionState::Line)
+        {
+            return false;
+        }
+        if (!same_bits(plane_line.point, Geometry3D::Position{ 0.0f, 0.0f, 0.0f })
+            || !same_bits(plane_line.direction, Vec3{ -1.0f, 0.0f, 0.0f }))
+        {
+            return false;
+        }
+        constexpr Geometry3D::PlanePN plane_z_two{ Geometry3D::Position{ 0.0f, 0.0f, 2.0f }, Vec3{ 0.0f, 0.0f, 1.0f } };
+        const Geometry3D::PlanePairIntersection parallel_planes = Geometry3D::intersect_pair(plane_xy, plane_z_two);
+        if (parallel_planes.state != IntersectionState::None)
+        {
+            return false;
+        }
+        if (!(parallel_planes.point.x() != parallel_planes.point.x())
+            || !(parallel_planes.direction[0] != parallel_planes.direction[0]))
+        {
+            return false;
+        }
+        if (Geometry3D::intersect_pair(plane_xy, plane_xy).state != IntersectionState::Coincident)
+        {
+            return false;
+        }
+
+        // 非有限输入：state == None 且数值与见证字段全部 NaN
+        constexpr float nan_value = std::numeric_limits<float>::quiet_NaN();
+        const Geometry3D::PlanePN bad_plane{ Geometry3D::Position{ nan_value, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 1.0f } };
+        const Geometry3D::PlanePairIntersection bad_result = Geometry3D::intersect_pair(plane_xy, bad_plane);
+        if (bad_result.state != IntersectionState::None)
+        {
+            return false;
+        }
+        return (bad_result.point.x() != bad_result.point.x())
+            && (bad_result.direction[2] != bad_result.direction[2]);
+    }());
+
+    // ---------------------------------------------------------------- 接口版本 8：Frustum 查询 / 相交 / 距离
+    static_assert([]() constexpr noexcept -> bool {
+        // 手工构造向内法向的立方体视锥 [-1, 1]^3
+        constexpr Geometry3D::PlanePN face_x_neg{ Geometry3D::Position{ -1.0f, 0.0f, 0.0f }, Vec3{ 1.0f, 0.0f, 0.0f } };
+        constexpr Geometry3D::PlanePN face_x_pos{ Geometry3D::Position{ 1.0f, 0.0f, 0.0f }, Vec3{ -1.0f, 0.0f, 0.0f } };
+        constexpr Geometry3D::PlanePN face_y_neg{ Geometry3D::Position{ 0.0f, -1.0f, 0.0f }, Vec3{ 0.0f, 1.0f, 0.0f } };
+        constexpr Geometry3D::PlanePN face_y_pos{ Geometry3D::Position{ 0.0f, 1.0f, 0.0f }, Vec3{ 0.0f, -1.0f, 0.0f } };
+        constexpr Geometry3D::PlanePN face_z_neg{ Geometry3D::Position{ 0.0f, 0.0f, -1.0f }, Vec3{ 0.0f, 0.0f, 1.0f } };
+        constexpr Geometry3D::PlanePN face_z_pos{ Geometry3D::Position{ 0.0f, 0.0f, 1.0f }, Vec3{ 0.0f, 0.0f, -1.0f } };
+        constexpr Geometry3D::Frustum cube{ face_x_neg, face_x_pos, face_y_neg, face_y_pos, face_z_neg, face_z_pos };
+        if (Geometry3D::is_degenerate(cube))
+        {
+            return false;
+        }
+        if (!Geometry3D::contains(cube, Geometry3D::Position{ 0.0f, 0.0f, 0.0f })
+            || !Geometry3D::contains(cube, Geometry3D::Position{ 1.0f, 1.0f, 1.0f })
+            || Geometry3D::contains(cube, Geometry3D::Position{ 2.0f, 0.0f, 0.0f }))
+        {
+            return false;
+        }
+        // contains 为真时 closest_point 返回 point 本身（逐位相等）；外部点投影到最近面
+        const Geometry3D::Position inside_point = Geometry3D::closest_point(cube, Geometry3D::Position{ 0.25f, 0.5f, 0.75f });
+        if (!same_bits(inside_point, Geometry3D::Position{ 0.25f, 0.5f, 0.75f }))
+        {
+            return false;
+        }
+        const Geometry3D::Position nearest = Geometry3D::closest_point(cube, Geometry3D::Position{ 2.0f, 0.0f, 0.0f });
+        if (!same_bits(nearest, Geometry3D::Position{ 1.0f, 0.0f, 0.0f })
+            || Geometry3D::distance(cube, Geometry3D::Position{ 2.0f, 0.0f, 0.0f }) != 1.0f)
+        {
+            return false;
+        }
+        const Geometry3D::AABBMinMax bounds = Geometry3D::bounds_of(cube);
+        if (!same_bits(bounds.min, Geometry3D::Position{ -1.0f, -1.0f, -1.0f })
+            || !same_bits(bounds.max, Geometry3D::Position{ 1.0f, 1.0f, 1.0f }))
+        {
+            return false;
+        }
+
+        // 线段 × 视锥裁剪：t_near / t_far 在 0.25 / 0.75 容差邻域内
+        constexpr Geometry3D::Segment2P through{ Geometry3D::Position{ -2.0f, 0.0f, 0.0f },
+                                                 Geometry3D::Position{ 2.0f, 0.0f, 0.0f } };
+        Geometry3D::LinearInterval clip{};
+        if (!Geometry3D::intersect(cube, through, clip))
+        {
+            return false;
+        }
+        if (!is_close(clip.t_near, 0.25f, 1e-4f) || !is_close(clip.t_far, 0.75f, 1e-4f))
+        {
+            return false;
+        }
+
+        // 视锥 × 球相交与视锥 × 线段的最近点 / 距离（视锥侧参数恒为 NaN）
+        if (!Geometry3D::intersects(cube, Geometry3D::Sphere{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, 0.5f })
+            || Geometry3D::intersects(cube, Geometry3D::Sphere{ Geometry3D::Position{ 2.0f, 0.0f, 0.0f }, 0.5f }))
+        {
+            return false;
+        }
+        constexpr Geometry3D::Segment2P outside_segment{ Geometry3D::Position{ 2.0f, 0.0f, 0.0f },
+                                                         Geometry3D::Position{ 2.0f, 0.0f, 1.0f } };
+        const Geometry3D::ProximityResult proximity = Geometry3D::closest_points(cube, outside_segment);
+        if (!(proximity.parameter_a != proximity.parameter_a))
+        {
+            return false;
+        }
+        if (!is_close(proximity.parameter_b, 0.0f, 1e-5f) || !is_close(proximity.distance_squared, 1.0f, 1e-4f))
+        {
+            return false;
+        }
+
+        // 退化（NaN 法向）：contains false，数值查询 NaN，相交 false
+        const float nan_value = std::numeric_limits<float>::quiet_NaN();
+        const Geometry3D::PlanePN bad_face{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, Vec3{ nan_value, 0.0f, 0.0f } };
+        const Geometry3D::Frustum degenerate{ bad_face, face_x_pos, face_y_neg, face_y_pos, face_z_neg, face_z_pos };
+        if (!Geometry3D::is_degenerate(degenerate)
+            || Geometry3D::contains(degenerate, Geometry3D::Position{ 0.0f, 0.0f, 0.0f }))
+        {
+            return false;
+        }
+        const Geometry3D::Position nan_point = Geometry3D::closest_point(degenerate, Geometry3D::Position{ 0.0f, 0.0f, 0.0f });
+        if (!(nan_point.x() != nan_point.x()))
+        {
+            return false;
+        }
+        if (Geometry3D::intersects(degenerate, Geometry3D::Sphere{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, 1.0f }))
+        {
+            return false;
+        }
+
+        // 无界视锥（z 方向无上界）：contains 为真的点仍返回自身，外部点与距离 / bounds_of 走失败通道；
+        // 无界时区域相交与 9 对距离一律返回失败
+        constexpr Geometry3D::PlanePN slab_z{ Geometry3D::Position{ 0.0f, 0.0f, -1.0f }, Vec3{ 0.0f, 0.0f, 1.0f } };
+        constexpr Geometry3D::Frustum unbounded{ face_x_neg, face_x_pos, face_y_neg, face_y_pos, slab_z, slab_z };
+        if (Geometry3D::is_degenerate(unbounded) || !Geometry3D::contains(unbounded, Geometry3D::Position{ 0.0f, 0.0f, 0.0f }))
+        {
+            return false;
+        }
+        const Geometry3D::Position unbounded_point = Geometry3D::closest_point(unbounded, Geometry3D::Position{ 2.0f, 0.0f, 0.0f });
+        const Geometry3D::AABBMinMax unbounded_bounds = Geometry3D::bounds_of(unbounded);
+        if (!(unbounded_point.z() != unbounded_point.z()) || !(unbounded_bounds.min.x() != unbounded_bounds.min.x()))
+        {
+            return false;
+        }
+        const float unbounded_distance = Geometry3D::distance(unbounded, Geometry3D::Position{ 2.0f, 0.0f, 0.0f });
+        if (!(unbounded_distance != unbounded_distance))
+        {
+            return false;
+        }
+        constexpr Geometry3D::Sphere unit_sphere{ Geometry3D::Position{ 0.0f, 0.0f, 0.0f }, 1.0f };
+        // 区域相交的判据是 `distance_squared(frustum, shape) <= tol²`；无界时距离平方为 NaN，
+        // 这里只断言 NaN 来源（MSVC 常量求值器对 NaN 的 `<=` 有已知缺陷，不以布尔入口作常量断言）
+        const float unbounded_sphere_distance = Geometry3D::distance_squared(unbounded, unit_sphere);
+        if (!(unbounded_sphere_distance != unbounded_sphere_distance))
+        {
+            return false;
+        }
+        const Geometry3D::ProximityResult unbounded_proximity = Geometry3D::closest_points(unbounded, unit_sphere);
+        return unbounded_proximity.distance_squared != unbounded_proximity.distance_squared;
     }());
 } // namespace ID::Math::Detail

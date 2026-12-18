@@ -1,5 +1,9 @@
 #pragma once
 
+#include <concepts>
+#include <type_traits>
+#include <utility>
+
 #include "IDMathCore.hpp"
 #include "IDMath/Container/Vector.hpp"
 #include "IDMath/Container/ContainerWrapper.hpp"
@@ -11,81 +15,132 @@
 namespace ID::Math::Geometry3D
 {
     /**
-     *  三维位置：Vec3 的具名视图，约定与 `Geometry2D::Position` 相同。
+     *  三维位置：`Vector<T, 3>` 的具名视图，约定与 `Geometry2D::BasicPosition<T>` 相同。
+     *
+     *  `T` 只能是 `float` 或 `double`（`IsDecimal`）；别名 `Position` 是 `float` 版本
+     *  （源兼容的默认精度），`Positiond` 是 `double` 版本。
+     *
+     *  标量形参（`operator*`、`operator/`、`lerp`）与 `Geometry2D::BasicPosition<T>` 同口径
+     *  置于非推导上下文（`std::type_identity_t<T>`）：`p * 2`、`2 * p`、`p / 2`、`lerp(p, q, 0.5)`
+     *  这类字面量实参按 `T` 隐式转换，与非模板用法保持源兼容。
      *
      *  没有 Position4：齐次第四分量 w 的意义依赖上下文（裁剪空间坐标、投影权重），
-     *  把它塞进同一个类型就得再区分色彩空间那样的东西，需要时用 Vec4 显式处理。
+     *  把它塞进同一个类型就得再区分色彩空间那样的东西，需要时用 `Vector<T, 4>` 显式处理。
      *
-     *  内存布局与 Vec3 完全一致（12 字节、standard layout、trivially copyable）。
+     *  内存布局与 `Vector<T, 3>` 完全一致（`float` 版 12 字节、`double` 版 24 字节，
+     *  standard layout、trivially copyable）。
      *
      *  实现放在哪里：本头只留声明与一行式访问器；复合赋值、自由运算符与位置工具函数的定义
      *  在 `IDMath/Detail/Position3DImpl.hpp`。
      */
-    struct Position : ContainerWrapper<Vec3>
+    template <typename T>
+    requires IsDecimal<T>
+    struct BasicPosition : ContainerWrapper<Vector<T, 3>>
     {
-        using BaseType   = ContainerWrapper<Vec3>;
-        using VectorType = Vec3;
+        using BaseType   = ContainerWrapper<Vector<T, 3>>;
+        using VectorType = Vector<T, 3>;
 
-        using BaseType::BaseType;
+        constexpr BasicPosition() noexcept = default;
+        constexpr BasicPosition(const BasicPosition&) noexcept = default;
+        constexpr BasicPosition& operator=(const BasicPosition&) noexcept = default;
+        constexpr BasicPosition(BasicPosition&&) noexcept = default;
+        constexpr BasicPosition& operator=(BasicPosition&&) noexcept = default;
 
-        ID_FORCEINLINE constexpr Position(const ID::Math::Geometry2D::Position& xy, float z) noexcept
+        // 转发构造：把参数交给内层 Vector<T, 3>（显式排除自身，避免劫持拷贝/移动）
+        template <typename... Args>
+            requires (sizeof...(Args) > 0)
+                  && (!(sizeof...(Args) == 1 && (std::same_as<std::remove_cvref_t<Args>, BasicPosition> && ...)))
+                  && std::constructible_from<VectorType, Args&&...>
+        explicit constexpr BasicPosition(Args&&... args) noexcept(std::is_nothrow_constructible_v<BaseType, Args&&...>)
+            : BaseType{ std::forward<Args>(args)... } { }
+
+        ID_FORCEINLINE constexpr BasicPosition(const ID::Math::Geometry2D::BasicPosition<T>& xy, T z) noexcept
             : BaseType{ VectorType{ xy.x(), xy.y(), z } } { }
 
-        ID_FORCEINLINE constexpr float&       x() noexcept       { return (*this)[0]; }
-        ID_FORCEINLINE constexpr const float& x() const noexcept { return (*this)[0]; }
+        ID_FORCEINLINE constexpr T&       x() noexcept       { return (*this)[0]; }
+        ID_FORCEINLINE constexpr const T& x() const noexcept { return (*this)[0]; }
 
-        ID_FORCEINLINE constexpr float&       y() noexcept       { return (*this)[1]; }
-        ID_FORCEINLINE constexpr const float& y() const noexcept { return (*this)[1]; }
+        ID_FORCEINLINE constexpr T&       y() noexcept       { return (*this)[1]; }
+        ID_FORCEINLINE constexpr const T& y() const noexcept { return (*this)[1]; }
 
-        ID_FORCEINLINE constexpr float&       z() noexcept       { return (*this)[2]; }
-        ID_FORCEINLINE constexpr const float& z() const noexcept { return (*this)[2]; }
+        ID_FORCEINLINE constexpr T&       z() noexcept       { return (*this)[2]; }
+        ID_FORCEINLINE constexpr const T& z() const noexcept { return (*this)[2]; }
 
-        // 投到 z == 0 平面上
-        ID_FORCEINLINE constexpr ID::Math::Geometry2D::Position xy() const noexcept
+        // 投到 z == 0 平面：取 3D 的 (x, y)
+        ID_FORCEINLINE constexpr ID::Math::Geometry2D::BasicPosition<T> xy() const noexcept
         {
-            return ID::Math::Geometry2D::Position{ x(), y() };
+            return ID::Math::Geometry2D::BasicPosition<T>{ x(), y() };
         }
 
-        ID_FORCEINLINE constexpr Position& operator+=(const VectorType& displacement) noexcept;
+        // 投到 y == 0 平面：2D 的 (x, y) 对应 3D 的 (x, z)
+        ID_FORCEINLINE constexpr ID::Math::Geometry2D::BasicPosition<T> xz() const noexcept
+        {
+            return ID::Math::Geometry2D::BasicPosition<T>{ x(), z() };
+        }
 
-        ID_FORCEINLINE constexpr Position& operator-=(const VectorType& displacement) noexcept;
+        // 投到 x == 0 平面：2D 的 (x, y) 对应 3D 的 (y, z)
+        ID_FORCEINLINE constexpr ID::Math::Geometry2D::BasicPosition<T> yz() const noexcept
+        {
+            return ID::Math::Geometry2D::BasicPosition<T>{ y(), z() };
+        }
 
-        ID_FORCEINLINE constexpr Position& operator*=(float scalar) noexcept;
+        ID_FORCEINLINE constexpr BasicPosition& operator+=(const VectorType& displacement) noexcept;
 
-        ID_FORCEINLINE constexpr Position& operator/=(float scalar) noexcept;
+        ID_FORCEINLINE constexpr BasicPosition& operator-=(const VectorType& displacement) noexcept;
 
-        constexpr Position& operator+=(const Position&) = delete;
-        constexpr Position& operator-=(const Position&) = delete;
+        ID_FORCEINLINE constexpr BasicPosition& operator*=(T scalar) noexcept;
+
+        ID_FORCEINLINE constexpr BasicPosition& operator/=(T scalar) noexcept;
+
+        constexpr BasicPosition& operator+=(const BasicPosition&) = delete;
+        constexpr BasicPosition& operator-=(const BasicPosition&) = delete;
     };
 
-    // 平移：位置 + 位移 = 位置；交换律与内置的向量加法一致
-    ID_FORCEINLINE constexpr Position operator+(const Position& position, const Vec3& displacement) noexcept;
+    using Position  = BasicPosition<float>;
+    using Positiond = BasicPosition<double>;
 
-    ID_FORCEINLINE constexpr Position operator+(const Vec3& displacement, const Position& position) noexcept;
+    // 平移：位置 + 位移 = 位置；交换律与内置的向量加法一致
+    template <typename T> requires IsDecimal<T>
+    ID_FORCEINLINE constexpr BasicPosition<T> operator+(const BasicPosition<T>& position, const Vector<T, 3>& displacement) noexcept;
+
+    template <typename T> requires IsDecimal<T>
+    ID_FORCEINLINE constexpr BasicPosition<T> operator+(const Vector<T, 3>& displacement, const BasicPosition<T>& position) noexcept;
 
     // 反向平移：位置 - 位移 = 位置
-    ID_FORCEINLINE constexpr Position operator-(const Position& position, const Vec3& displacement) noexcept;
+    template <typename T> requires IsDecimal<T>
+    ID_FORCEINLINE constexpr BasicPosition<T> operator-(const BasicPosition<T>& position, const Vector<T, 3>& displacement) noexcept;
 
     // 位移：位置 - 位置 = 向量，这是位置之间唯一有定义的二元运算
-    ID_FORCEINLINE constexpr Vec3 operator-(const Position& left, const Position& right) noexcept;
+    template <typename T> requires IsDecimal<T>
+    ID_FORCEINLINE constexpr Vector<T, 3> operator-(const BasicPosition<T>& left, const BasicPosition<T>& right) noexcept;
 
     // 位置 + 位置 没有定义：显式删除，给出清晰诊断
-    Position operator+(const Position& left, const Position& right) = delete;
+    template <typename T> requires IsDecimal<T>
+    BasicPosition<T> operator+(const BasicPosition<T>& left, const BasicPosition<T>& right) = delete;
 
-    ID_FORCEINLINE constexpr Position operator*(const Position& position, float scalar) noexcept;
+    // 标量形参置于非推导上下文（见类文档）：字面量实参按 T 隐式转换，不参与 T 的推导
+    template <typename T> requires IsDecimal<T>
+    ID_FORCEINLINE constexpr BasicPosition<T> operator*(const BasicPosition<T>& position, std::type_identity_t<T> scalar) noexcept;
 
-    ID_FORCEINLINE constexpr Position operator*(float scalar, const Position& position) noexcept;
+    template <typename T> requires IsDecimal<T>
+    ID_FORCEINLINE constexpr BasicPosition<T> operator*(std::type_identity_t<T> scalar, const BasicPosition<T>& position) noexcept;
 
-    ID_FORCEINLINE constexpr Position operator/(const Position& position, float scalar) noexcept;
+    template <typename T> requires IsDecimal<T>
+    ID_FORCEINLINE constexpr BasicPosition<T> operator/(const BasicPosition<T>& position, std::type_identity_t<T> scalar) noexcept;
 
     // 两点间距离的平方：只比大小、不求距离时用它，省一次开方
-    ID_FORCEINLINE constexpr float distance_squared(const Position& left, const Position& right) noexcept;
+    template <typename T> requires IsDecimal<T>
+    ID_FORCEINLINE constexpr T distance_squared(const BasicPosition<T>& left, const BasicPosition<T>& right) noexcept;
 
-    // 两点间距离；与 Vector::length() 一样内部走 std::sqrt，C++20 下不能在常量求值里使用
-    ID_FORCEINLINE constexpr float distance(const Position& left, const Position& right) noexcept;
+    // 两点间距离：经 Vector::length() → Detail::sqrt，可在常量表达式中求值
+    //（运行期是一条硬件 sqrt，编译期走 Newton 迭代）
+    template <typename T> requires IsDecimal<T>
+    ID_FORCEINLINE constexpr T distance(const BasicPosition<T>& left, const BasicPosition<T>& right) noexcept;
 
-    // 分量线性插值；t == 0 取 from，t == 1 取 to，t 超出 [0, 1] 时外插
-    ID_FORCEINLINE constexpr Position lerp(const Position& from, const Position& to, float t) noexcept;
+    // 分量线性插值；t == 0 取 from，t == 1 取 to，t 超出 [0, 1] 时外插。
+    // t 置于非推导上下文，因此 lerp(p, q, 0.5f) 与 lerp(p, q, 0.5)（Position）都按 T 隐式转换
+    template <typename T> requires IsDecimal<T>
+    ID_FORCEINLINE constexpr BasicPosition<T> lerp(const BasicPosition<T>& from, const BasicPosition<T>& to, std::type_identity_t<T> t) noexcept;
 } // namespace ID::Math::Geometry3D
 
 // 复合赋值、自由运算符与工具函数的定义放在 Detail/Position3DImpl.hpp 中，在此包含以保证

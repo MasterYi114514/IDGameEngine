@@ -4,7 +4,7 @@
  *  IDMath 的版本宏与导出宏。
  *
  *  本文件只放"跨模块可见的编译期配置"：不包含任何头文件，也不承载类型或函数声明；IDMath 的公开头都先包含它。
- *  公开接口尚未冻结，本文件当前也不提供插件版本查询函数一类的运行期接口。
+ *  公开面自接口版本 8 起冻结，此后任何公开面变更递增接口版本；本文件当前也不提供插件版本查询函数一类的运行期接口。
  *
  *  交付形态与导出宏：
  *  - 当前以 STATIC 交付（清单 `requirements` 为 `STATIC_ONLY`），构建清单对目标设置 `ID_MATH_STATIC`，
@@ -15,12 +15,28 @@
  *    消费者不要自行定义任一形态宏。
  */
 
-// 插件版本：MAJOR.MINOR.PATCH = 0.7.0
+// 插件版本：MAJOR.MINOR.PATCH = 0.8.0
 #define ID_MATH_VERSION_MAJOR 0
-#define ID_MATH_VERSION_MINOR 7
+#define ID_MATH_VERSION_MINOR 8
 #define ID_MATH_VERSION_PATCH 0
 
 // 接口版本：契约兼容性，破坏性变更必须递增
+// 8：公开面冻结为接口版本 8。公开面变化覆盖全部新增能力：
+//    标量常量族 / 角度换算 / 近似比较与分类 / `wrap_angle`；Vector 具名访问与零安全入口、
+//    `VectorCalc` 的 2D 辅助、`OrthonormalBasis` 载体与逐分量近似 / 有限性；Matrix 的余子式 /
+//    伴随 / 正交化 / 正交判定；Quaternion 旋转表示互换与构造族（`AxisAngle` / `EulerAngles` /
+//    `TwistSwing`、`from_matrix3` / `from_matrix4` / `from_to` / `exp` / `log` / `twist_swing` /
+//    `try_from_axis_angle` / `try_normalize` / `try_normalized` / `try_inverted`，`slerp` 端点精确）；
+//    `Position` / `Coordinate` 模板化并保留 `float` 别名（`BasicPosition` / `BasicCoordinate`、
+//    `Position` / `Positiond`、`Coordinate` / `Coordinated`），`Coordinate` 补 `try_from_axes` /
+//    `mirrored` / `try_from_axis_angle`；`MatrixCalc` 全系列模板化并新增 TRS（`Trs` / `compose_trs` /
+//    `try_decompose_trs`）、2D 仿射与点 / 方向变换、`transform_homogeneous`、`try_normal_matrix`
+//    与 3x3 `transform_normal`、`homogeneous_w_tolerance<T>()`；图元层 `Plane` 代数与 2D 侧判定、
+//    线性参数化、图元构造 / 变换 / 度量 / 拓扑；新增 `ProximityCalc.hpp`（2D 36 对、3D 45 对含
+//    `Frustum` 9 对）与 `ProximityResult`；相交层新增 `IntersectionState` 三态富结果
+//    （`LinearPairIntersection` / `PlanePairIntersection`）、3D 线性两两、`Plane`×`Plane`、
+//    `Frustum` 相交、缺失区域配对与健壮性收敛（NaN / ±Inf 一律失败、相切相对容差统一）。
+//    可观察行为变化与迁移见 `README.md`。
 // 7：新增 `Calculation/Geometry/IntersectCalc.hpp`：2D/3D 线性图元 × 平面/三角形/盒/球/圆与区域重叠
 //    SAT 测试，以及 6 个结果类型（2D LinearIntersection / LinearInterval / CircleIntersection；
 //    3D LinearIntersection / LinearTriangleIntersection / LinearInterval）。纯增量，无破坏性变更。
@@ -46,7 +62,7 @@
 //    它们属于渲染层，改由 Renderer 提供。四元数是数学类型，保留。
 // 2：公开类型的对齐（Vec4/Mat4/Mat2/Quat 现在 alignas(16)）与 Vector/Matrix 的
 //    构造语义变化，属于 ABI/契约级变更，因此从 1 递增。
-#define ID_MATH_API_VERSION 7
+#define ID_MATH_API_VERSION 8
 
 // 导出宏：静态库形态下为空
 #if defined(ID_MATH_STATIC)

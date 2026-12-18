@@ -14,7 +14,12 @@
  *    （`(x, y) → (−y, x)`），反向为 `direction = normal 顺时针 90°`（`(x, y) → (y, −x)`）；
  *  - 三种表示之间的换算由 `Calculation/Geometry/LineCalc.hpp` 的 `convert_structure` 提供。
  *
- *  前置条件：方向 / 法向为零向量、`TwoPoints` 两点重合都属退化输入，本类型不校验。
+ *  规范参数：`point_at` / `parameter_of` 统一取 `o = point`（`TwoPoints` 为 `first`）、
+ *  `d = direction`（`TwoPoints` 为 `second - first`、`PointAndNormal` 为 `normal` 顺时针 90°（`(y, −x)`）），
+ *  参数域为 `(-∞, +∞)`；方向与法向都不要求单位长度。
+ *
+ *  前置条件与退化：方向 / 法向为零向量、`TwoPoints` 两点重合、或任一分量含 NaN / ±Inf 都属退化输入；
+ *  本类型不校验，图元运算在退化或非有限输入下走统一失败通道（`contains` 为 `false`，数值查询为 NaN）。
  *
  *  本类型只承载数据：不带成员函数、不做校验，也不提供点到直线距离、相交等图元运算。
  */

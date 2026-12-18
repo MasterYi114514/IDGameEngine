@@ -13,7 +13,9 @@
  *    两条边都从 `vertex_a` 出发，第三边 `b → c` 由 `edge_ac − edge_ab` 隐含；
  *  - 两种表示之间的换算由 `Calculation/Geometry/TriangleCalc.hpp` 的 `convert_structure` 提供。
  *
- *  前置条件：共线、重合顶点等退化三角形不校验。
+ *  前置条件与退化：退化判据用尺度无关的相对判据
+ *  （`|cross(ab, ac)| <= kGeometryRelativeEpsilon * |ab| * |ac|`），共线、重合顶点与
+ *  任一分量含 NaN / ±Inf 都算退化；本类型不校验，图元运算在退化输入下走统一失败通道。
  *
  *  本类型只承载数据：不带成员函数、不做校验，也不提供法线 / 面积 / 重心坐标等图元运算。
  */

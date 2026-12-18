@@ -1,7 +1,7 @@
 #pragma once
 
 /**
- *  `Geometry3D::Position` 的实现（实现细节，**不属于公开契约**，消费者不要直接包含）。
+ *  `Geometry3D::BasicPosition<T>` 的实现（实现细节，**不属于公开契约**，消费者不要直接包含）。
  *
  *  这里放复合赋值、自由运算符与位置工具函数：它们都是单表达式转发，但数量多、成对出现，
  *  留在公开头里会让“位置是点不是位移”的约定淹没在运算符样板中。
@@ -16,79 +16,93 @@
 namespace ID::Math::Geometry3D
 {
     // ---------------------------------------------------------------- 复合赋值
-    ID_FORCEINLINE constexpr Position& Position::operator+=(const VectorType& displacement) noexcept
+    template <typename T> requires IsDecimal<T>
+    ID_FORCEINLINE constexpr BasicPosition<T>& BasicPosition<T>::operator+=(const VectorType& displacement) noexcept
     {
-        underlying() += displacement;
+        this->underlying() += displacement;
         return *this;
     }
 
-    ID_FORCEINLINE constexpr Position& Position::operator-=(const VectorType& displacement) noexcept
+    template <typename T> requires IsDecimal<T>
+    ID_FORCEINLINE constexpr BasicPosition<T>& BasicPosition<T>::operator-=(const VectorType& displacement) noexcept
     {
-        underlying() -= displacement;
+        this->underlying() -= displacement;
         return *this;
     }
 
-    ID_FORCEINLINE constexpr Position& Position::operator*=(float scalar) noexcept
+    template <typename T> requires IsDecimal<T>
+    ID_FORCEINLINE constexpr BasicPosition<T>& BasicPosition<T>::operator*=(T scalar) noexcept
     {
-        underlying() *= scalar;
+        this->underlying() *= scalar;
         return *this;
     }
 
-    ID_FORCEINLINE constexpr Position& Position::operator/=(float scalar) noexcept
+    template <typename T> requires IsDecimal<T>
+    ID_FORCEINLINE constexpr BasicPosition<T>& BasicPosition<T>::operator/=(T scalar) noexcept
     {
-        underlying() /= scalar;
+        this->underlying() /= scalar;
         return *this;
     }
 
     // ---------------------------------------------------------------- 自由运算符
-    ID_FORCEINLINE constexpr Position operator+(const Position& position, const Vec3& displacement) noexcept
+    template <typename T> requires IsDecimal<T>
+    ID_FORCEINLINE constexpr BasicPosition<T> operator+(const BasicPosition<T>& position, const Vector<T, 3>& displacement) noexcept
     {
-        return Position{ position.underlying() + displacement };
+        return BasicPosition<T>{ position.underlying() + displacement };
     }
 
-    ID_FORCEINLINE constexpr Position operator+(const Vec3& displacement, const Position& position) noexcept
+    template <typename T> requires IsDecimal<T>
+    ID_FORCEINLINE constexpr BasicPosition<T> operator+(const Vector<T, 3>& displacement, const BasicPosition<T>& position) noexcept
     {
         return position + displacement;
     }
 
-    ID_FORCEINLINE constexpr Position operator-(const Position& position, const Vec3& displacement) noexcept
+    template <typename T> requires IsDecimal<T>
+    ID_FORCEINLINE constexpr BasicPosition<T> operator-(const BasicPosition<T>& position, const Vector<T, 3>& displacement) noexcept
     {
-        return Position{ position.underlying() - displacement };
+        return BasicPosition<T>{ position.underlying() - displacement };
     }
 
-    ID_FORCEINLINE constexpr Vec3 operator-(const Position& left, const Position& right) noexcept
+    template <typename T> requires IsDecimal<T>
+    ID_FORCEINLINE constexpr Vector<T, 3> operator-(const BasicPosition<T>& left, const BasicPosition<T>& right) noexcept
     {
         return left.underlying() - right.underlying();
     }
 
-    ID_FORCEINLINE constexpr Position operator*(const Position& position, float scalar) noexcept
+    template <typename T> requires IsDecimal<T>
+    ID_FORCEINLINE constexpr BasicPosition<T> operator*(const BasicPosition<T>& position, std::type_identity_t<T> scalar) noexcept
     {
-        return Position{ position.underlying() * scalar };
+        return BasicPosition<T>{ position.underlying() * scalar };
     }
 
-    ID_FORCEINLINE constexpr Position operator*(float scalar, const Position& position) noexcept
+    template <typename T> requires IsDecimal<T>
+    ID_FORCEINLINE constexpr BasicPosition<T> operator*(std::type_identity_t<T> scalar, const BasicPosition<T>& position) noexcept
     {
         return position * scalar;
     }
 
-    ID_FORCEINLINE constexpr Position operator/(const Position& position, float scalar) noexcept
+    template <typename T> requires IsDecimal<T>
+    ID_FORCEINLINE constexpr BasicPosition<T> operator/(const BasicPosition<T>& position, std::type_identity_t<T> scalar) noexcept
     {
-        return Position{ position.underlying() / scalar };
+        return BasicPosition<T>{ position.underlying() / scalar };
     }
 
     // ---------------------------------------------------------------- 位置工具
-    ID_FORCEINLINE constexpr float distance_squared(const Position& left, const Position& right) noexcept
+    template <typename T> requires IsDecimal<T>
+    ID_FORCEINLINE constexpr T distance_squared(const BasicPosition<T>& left, const BasicPosition<T>& right) noexcept
     {
         return (left - right).length_squared();
     }
 
-    ID_FORCEINLINE constexpr float distance(const Position& left, const Position& right) noexcept
+    template <typename T> requires IsDecimal<T>
+    ID_FORCEINLINE constexpr T distance(const BasicPosition<T>& left, const BasicPosition<T>& right) noexcept
     {
         return (left - right).length();
     }
 
-    ID_FORCEINLINE constexpr Position lerp(const Position& from, const Position& to, float t) noexcept
+    template <typename T> requires IsDecimal<T>
+    ID_FORCEINLINE constexpr BasicPosition<T> lerp(const BasicPosition<T>& from, const BasicPosition<T>& to, std::type_identity_t<T> t) noexcept
     {
-        return Position{ from.underlying() + (to.underlying() - from.underlying()) * t };
+        return BasicPosition<T>{ from.underlying() + (to.underlying() - from.underlying()) * t };
     }
 } // namespace ID::Math::Geometry3D

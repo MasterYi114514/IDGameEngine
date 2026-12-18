@@ -1,6 +1,7 @@
 #include <cstring>
 
 #include "benchmark.hpp"
+#include "math/math_domain.hpp"
 #include "window/window_domain.hpp"
 
 /**
@@ -55,6 +56,11 @@ int main(int argc, char** argv)
     // id.cli 用例自己以子进程方式调用被测工具（BENCHMARK_ID_EXE），不复用本进程的分裂参数
     ID::Bench::Run("ID", ID::Bench::IdCorrectnessTest, ID::Bench::IdPerformanceTest,
                    ID::Bench::IdPerformanceNotes);
+    // IDMath：域身份由构建期宏 ID_MATH_NO_SIMD 决定（默认 Release 未定义 → math.simd；标量预设
+    // 全局定义 → math.scalar）。两个后端各自独立成域与独立证据，一个构建只登记其中一个；
+    // 本域不新增子进程参数分支（IDMath 无契约要求终止进程的入口）
+    ID::Bench::Run(BENCHMARK_MATH_DOMAIN_NAME, ID::Bench::MathCorrectnessTest, ID::Bench::MathPerformanceTest,
+                   ID::Bench::MathPerformanceNotes);
     ID::Bench::EndSession();
     return ID::Bench::ExitCode();
 }
