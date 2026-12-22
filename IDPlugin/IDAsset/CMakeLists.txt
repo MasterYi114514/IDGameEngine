@@ -28,6 +28,12 @@ else()
             ID_ASSET_STATIC
     )
 endif()
+if(ID_ON_DEBUG)
+    target_compile_definitions(IDAsset
+        PRIVATE
+            IDASSET_DEBUG
+    )
+endif()
 
 target_compile_features(IDAsset
     PUBLIC

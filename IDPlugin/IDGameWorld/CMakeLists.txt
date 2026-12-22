@@ -48,6 +48,12 @@ else()
             ID_GAMEWORLD_ENABLE_IDRENDEREROPENGL=0
     )
 endif()
+if(ID_ON_DEBUG)
+    target_compile_definitions(IDGameWorld
+        PRIVATE
+            IDGAMEWORLD_DEBUG
+    )
+endif()
 
 target_compile_features(IDGameWorld
     PUBLIC

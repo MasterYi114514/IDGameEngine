@@ -28,6 +28,36 @@
             }
         },
         {
+            "name": "GCCBuild-shared",
+            "displayName": "GCC 16.2.0 x86_64-w64-mingw32 - Debug - IDAsset SHARED",
+            "description": "正在使用编译器: C = D:\\Code\\Environment\\MinGW\\mingw64\\bin\\gcc.exe, CXX = D:\\Code\\Environment\\MinGW\\mingw64\\bin\\g++.exe；构建类型: Debug；IDAsset 为 SHARED（IDASSET_BUILD_SHARED=ON）；非官方报告写入变体目录，不覆盖官方 report.txt",
+            "generator": "MinGW Makefiles",
+            "binaryDir": "${sourceDir}/out/build/${presetName}",
+            "cacheVariables": {
+                "CMAKE_INSTALL_PREFIX": "${sourceDir}/out/install/${presetName}",
+                "CMAKE_C_COMPILER": "D:/Code/Environment/MinGW/mingw64/bin/gcc.exe",
+                "CMAKE_CXX_COMPILER": "D:/Code/Environment/MinGW/mingw64/bin/g++.exe",
+                "CMAKE_BUILD_TYPE": "Debug",
+                "IDASSET_BUILD_SHARED": "ON",
+                "BENCHMARK_REPORT_FILE": "${sourceDir}/Benchmark/build/GCCBuild-shared/report.txt"
+            }
+        },
+        {
+            "name": "GCCBuild-release-shared",
+            "displayName": "GCC 16.2.0 x86_64-w64-mingw32 - Release - IDAsset SHARED",
+            "description": "正在使用编译器: C = D:\\Code\\Environment\\MinGW\\mingw64\\bin\\gcc.exe, CXX = D:\\Code\\Environment\\MinGW\\mingw64\\bin\\g++.exe；构建类型: Release；IDAsset 为 SHARED（IDASSET_BUILD_SHARED=ON）；非官方报告写入变体目录，不覆盖官方 report.txt",
+            "generator": "MinGW Makefiles",
+            "binaryDir": "${sourceDir}/out/build/${presetName}",
+            "cacheVariables": {
+                "CMAKE_INSTALL_PREFIX": "${sourceDir}/out/install/${presetName}",
+                "CMAKE_C_COMPILER": "D:/Code/Environment/MinGW/mingw64/bin/gcc.exe",
+                "CMAKE_CXX_COMPILER": "D:/Code/Environment/MinGW/mingw64/bin/g++.exe",
+                "CMAKE_BUILD_TYPE": "Release",
+                "IDASSET_BUILD_SHARED": "ON",
+                "BENCHMARK_REPORT_FILE": "${sourceDir}/Benchmark/build/GCCBuild-release-shared/report.txt"
+            }
+        },
+        {
             "name": "GCCBuild-release-math-scalar",
             "displayName": "GCC 16.2.0 x86_64-w64-mingw32 - Release - math.scalar",
             "description": "正在使用编译器: C = D:\\Code\\Environment\\MinGW\\mingw64\\bin\\gcc.exe, CXX = D:\\Code\\Environment\\MinGW\\mingw64\\bin\\g++.exe；构建类型: Release；全构建树定义 ID_MATH_NO_SIMD（标量数学后端）",
@@ -113,6 +143,16 @@
             "name": "GCCBuild-release",
             "displayName": "GCC 16.2.0 x86_64-w64-mingw32 - Release",
             "configurePreset": "GCCBuild-release"
+        },
+        {
+            "name": "GCCBuild-shared",
+            "displayName": "GCC 16.2.0 x86_64-w64-mingw32 - Debug - IDAsset SHARED",
+            "configurePreset": "GCCBuild-shared"
+        },
+        {
+            "name": "GCCBuild-release-shared",
+            "displayName": "GCC 16.2.0 x86_64-w64-mingw32 - Release - IDAsset SHARED",
+            "configurePreset": "GCCBuild-release-shared"
         },
         {
             "name": "MSVCBuild-release",

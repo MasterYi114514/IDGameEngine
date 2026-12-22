@@ -1,0 +1,17 @@
+cmake_minimum_required(VERSION 4.1)
+project(TypeRegistryFixture LANGUAGES CXX)
+enable_testing()
+
+get_filename_component(plugins "${CMAKE_CURRENT_SOURCE_DIR}/../../../IDPlugin" ABSOLUTE)
+add_library(RegistryHeaders INTERFACE)
+target_compile_features(RegistryHeaders INTERFACE cxx_std_20)
+target_include_directories(RegistryHeaders INTERFACE "${plugins}/Common" "${plugins}/IDGameWorldECS/include")
+
+add_library(RegistryEngine SHARED probe.cpp)
+target_link_libraries(RegistryEngine PRIVATE RegistryHeaders)
+add_library(RegistryPlugin SHARED probe.cpp)
+target_compile_definitions(RegistryPlugin PRIVATE PLUGIN_REGISTRY)
+target_link_libraries(RegistryPlugin PRIVATE RegistryHeaders)
+add_executable(RegistryHost main.cpp)
+target_link_libraries(RegistryHost PRIVATE RegistryHeaders RegistryEngine RegistryPlugin)
+add_test(NAME type_registry_dll COMMAND RegistryHost)

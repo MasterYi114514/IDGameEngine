@@ -13,6 +13,12 @@ target_compile_definitions(IDRendererRHI
     PUBLIC
         ID_RENDERERRHI_STATIC
 )
+if(ID_ON_DEBUG)
+    target_compile_definitions(IDRendererRHI
+        PRIVATE
+            IDRENDERERRHI_DEBUG
+    )
+endif()
 
 target_compile_features(IDRendererRHI
     PUBLIC

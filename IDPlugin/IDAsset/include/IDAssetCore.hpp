@@ -21,8 +21,10 @@
 #define ID_ASSET_VERSION_PATCH 0
 
 // 接口版本：契约兼容性，破坏性变更必须递增
-// 1：公开接口尚未编写，先以 1 作为首个接口版本号；公开命名空间 `ID::Asset` 的公开面尚未冻结。
-#define ID_ASSET_API_VERSION 1
+// 3：CodecDesc 在偏移 0 携带 abi_version / struct_size，register_codec 对不匹配的描述符返回
+//    UnsupportedVersion；CodecDesc::is_thread_safe 与静态策略 kIsThreadSafe 为显式线程安全 opt-in
+//    （默认 OwnerThreadOnly）。相对版本 2 的公开布局变化属破坏性变更。
+#define ID_ASSET_API_VERSION 3
 
 // 导出宏：静态库形态下为空
 #if defined(ID_ASSET_STATIC)

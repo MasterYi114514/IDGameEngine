@@ -17,7 +17,9 @@
  *
  *  版本口径：`ID_RENDERERRHI_VERSION_MAJOR` / `MINOR` / `PATCH` 是本插件的发布号，
  *  `ID_RENDERERRHI_API_VERSION` 是契约兼容性号；破坏性契约变更必须递增接口版本。
- *  当前公开接口尚未编写，接口版本 1 只是骨架预留值，不是已冻结的契约面。
+ *  当前公开面只有基础配置的四个入口（`init` / `shutdown` / `is_initialized` / `last_error`，
+ *  声明在聚合入口头 `IDRendererRHI.hpp`）；RHI 渲染业务接口尚未编写，接口版本 1 仍只是骨架预留值，
+ *  业务契约面落地时按实际契约重新核对。
  */
 
 // 插件版本：MAJOR.MINOR.PATCH = 0.1.0

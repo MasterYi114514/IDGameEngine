@@ -3,7 +3,7 @@
     "dependencies": [ "IDMath", "IDLog" ],
     "requirements": [],
     "header_dirs": [ "include" ],
-    "common_headers": [ "Core/Core.hpp" ],
+    "common_headers": [ "Core/Core.hpp", "IDHandle.hpp" ],
     "source_dirs": [ "src" ],
     "vendor_dirs": [],
     "shared_vendors": [],

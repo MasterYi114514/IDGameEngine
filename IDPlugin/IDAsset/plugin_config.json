@@ -3,10 +3,10 @@
     "dependencies": [ "IDLog", "IDJson" ],
     "requirements": [],
     "header_dirs": [ "include" ],
-    "common_headers": [ "Core/Core.hpp" ],
+    "common_headers": [ "Core/Core.hpp", "IDHandle.hpp", "Singleton.hpp" ],
     "source_dirs": [ "src" ],
-    "vendor_dirs": [],
+    "vendor_dirs": [ "vendor/stb_image" ],
     "shared_vendors": [],
-    "files": [],
+    "files": [ "vendor/stb_image/LICENSE", "vendor/stb_image/VENDOR.md" ],
     "options": []
 }

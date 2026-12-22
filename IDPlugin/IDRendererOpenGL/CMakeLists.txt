@@ -13,6 +13,12 @@ target_compile_definitions(IDRendererOpenGL
     PUBLIC
         ID_RENDEREROPENGL_STATIC
 )
+if(ID_ON_DEBUG)
+    target_compile_definitions(IDRendererOpenGL
+        PRIVATE
+            IDRENDEREROPENGL_DEBUG
+    )
+endif()
 
 target_compile_features(IDRendererOpenGL
     PUBLIC

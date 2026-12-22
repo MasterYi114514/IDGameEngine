@@ -28,6 +28,12 @@ else()
             ID_PHYSICS_STATIC
     )
 endif()
+if(ID_ON_DEBUG)
+    target_compile_definitions(IDPhysics
+        PRIVATE
+            IDPHYSICS_DEBUG
+    )
+endif()
 
 target_compile_features(IDPhysics
     PUBLIC
