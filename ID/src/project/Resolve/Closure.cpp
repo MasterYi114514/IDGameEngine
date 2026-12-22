@@ -11,13 +11,20 @@
 #include "project/Base/Text.hpp"
 
 /**
- *  闭包补齐、链接边合成与稳定拓扑排序。
+ *  闭包补齐、依赖组解析、链接边合成与稳定拓扑排序。
+ *
+ *  依赖组规则（spec §10.1、`skills/id-plugin` 第 4.2、4.7 节）：
+ *  闭包稳定后对每个闭包内插件声明的依赖组统计闭包内成员；0 个即报 dependency_group_unselected（码 1），
+ *  有成员则只保留已在闭包中的成员；每个组成员（含未启用成员）派生 `ENABLE_<MEMBER_UPPER>` 开关
+ *  （ON/OFF 由是否在闭包内决定），并记进依赖组解析结果。
  *
  *  边合成规则（spec §10.2，唯一口径）：
- *  1. `dependencies` 的每个上游先产生无条件边；
- *  2. 生效值为 ON 的选项，其 `links_when_on` 的每个上游若已有无条件边则替换为条件边；
- *  3. 同一条条件边被多个选项控制时合并成一条，`controlling_options` 按字节序；
- *  4. 生效值为 OFF 的选项不产生边。
+ *  1. `dependencies` 的每个必选上游先产生无条件边；
+ *  2. 生效值为 ON 的选项，其 `links_when_on` 的每个上游若已有无条件边则替换为条件边；上游不在闭包
+ *     （未启用的依赖组成员）时不产生边；
+ *  3. 依赖组为每个已启用成员产生一条条件边，控制选项是成员的派生开关名；
+ *  4. 同一条条件边被多个选项控制时合并成一条，`controlling_options` 按字节序；
+ *  5. 生效值为 OFF 的选项不产生边。
  */
 
 namespace ID::Project
@@ -40,6 +47,38 @@ namespace ID::Project
                       {
                           return std::string_view(left.name) < std::string_view(right.name);
                       });
+        }
+
+        // 依赖组派生开关的选项名：ENABLE_ + 成员插件名的 ASCII 大写（保留前导 ID）
+        std::string make_derived_option_name(std::string_view member)
+        {
+            std::string name("ENABLE_");
+            name += ascii_upper(member);
+            return name;
+        }
+
+        // 派生 option() 的说明串：含声明方与成员名，文本由这两个名字确定性产生
+        std::string make_derived_description(std::string_view member, std::string_view plugin)
+        {
+            std::string text("Enable ");
+            text.append(member);
+            text.append(" for ");
+            text.append(plugin);
+            return text;
+        }
+
+        std::string join_names(const std::vector<std::string>& names)
+        {
+            std::string text;
+            for (std::size_t index = 0; index < names.size(); ++index)
+            {
+                if (index != 0)
+                {
+                    text += "、";
+                }
+                text += names[index];
+            }
+            return text;
         }
 
         const EffectivePlugin* find_effective(const std::vector<EffectivePlugin>& plugins,
@@ -408,6 +447,73 @@ namespace ID::Project
         }
         sort_plugins(closure);
 
+        // 依赖组：闭包稳定后一次性统计闭包内成员；不补齐、不代选，并派生每个成员的开关。
+        // 组员自身的必选上游已在闭包扩张阶段按同一规则补齐；组员声明的依赖组在本循环中同样被处理
+        std::vector<DependencyGroupResolution> dependency_groups;
+        for (EffectivePlugin& plugin : closure)
+        {
+            const CatalogEntry* entry = find_plugin(catalog, plugin.name);
+            if (entry == nullptr || entry->manifest.dependency_groups.empty())
+            {
+                continue;
+            }
+            const PluginManifest& manifest = entry->manifest;
+
+            for (const DependencyGroup& group : manifest.dependency_groups)
+            {
+                DependencyGroupResolution group_result;
+                group_result.plugin  = plugin.name;
+                group_result.members = group.members;
+
+                std::size_t enabled_count = 0;
+                for (const std::string& member : group.members)
+                {
+                    const EffectivePlugin* selected = find_effective(closure, member);
+
+                    DependencyGroupMemberResult member_result;
+                    member_result.member      = member;
+                    member_result.is_enabled  = selected != nullptr;
+                    member_result.is_direct   = selected != nullptr && selected->is_direct;
+                    member_result.option_name = make_derived_option_name(member);
+                    if (member_result.is_enabled)
+                    {
+                        ++enabled_count;
+                    }
+
+                    // 派生开关：成员在闭包内为 ON，否则 OFF；来源标记为依赖组派生
+                    EffectiveOption derived;
+                    derived.name        = member_result.option_name;
+                    derived.value       = member_result.is_enabled;
+                    derived.source      = OptionSource::DependencyGroup;
+                    derived.description = make_derived_description(member, plugin.name);
+                    plugin.options.push_back(std::move(derived));
+
+                    group_result.results.push_back(std::move(member_result));
+                }
+
+                if (enabled_count == 0)
+                {
+                    resolution.diagnostics.add(ProjectDiagnostic{
+                        ProjectCategory::DependencyGroupUnselected,
+                        plugin.name,
+                        "依赖组至少有一个成员在闭包内（由用户直接选择，或经其它依赖已在闭包中）",
+                        "依赖组 [" + join_names(group.members) + "] 的成员都不在闭包内；工具不代选成员",
+                        manifest.source_root + "/plugin_config.json",
+                        "在 plugins.json 中直接选择该组至少一个成员后重跑；工具不按书写顺序、目录顺序"
+                        "或\"第一个可用\"代选，也不静默改选另一个成员"});
+                }
+
+                dependency_groups.push_back(std::move(group_result));
+            }
+
+            // 派生开关与清单选项同列表，按选项名排序（与 Naming 的三个平行数组同序）
+            std::sort(plugin.options.begin(), plugin.options.end(),
+                      [](const EffectiveOption& left, const EffectiveOption& right) noexcept
+                      {
+                          return std::string_view(left.name) < std::string_view(right.name);
+                      });
+        }
+
         // 补齐项：闭包里有、直接选择里没有的插件。下游取声明该依赖且字节序最小的插件，
         // 使同一输入得到同一条 info 说明（spec §10.1：补齐不是警告，也不改写用户文件）
         std::vector<ClosedBackPlugin> closed_back;
@@ -482,7 +588,23 @@ namespace ID::Project
                 }
                 for (const std::string& upstream : option.links_when_on)
                 {
+                    if (find_effective(closure, upstream) == nullptr)
+                    {
+                        continue;   // 未启用的依赖组成员不在闭包内：不生成链接边
+                    }
                     builder.add_conditional(upstream, option.name);
+                }
+            }
+            // 依赖组派生边：只对已在闭包内的成员生成条件边，控制选项是成员的派生开关名
+            for (const DependencyGroup& group : manifest.dependency_groups)
+            {
+                for (const std::string& member : group.members)
+                {
+                    if (find_effective(closure, member) == nullptr)
+                    {
+                        continue;   // 未启用成员不生成边
+                    }
+                    builder.add_conditional(member, make_derived_option_name(member));
                 }
             }
             const std::vector<LinkEdge> plugin_edges = builder.take_edges();
@@ -542,15 +664,16 @@ namespace ID::Project
                                                          std::string("由插件作者删除环上的某条 dependencies 后重跑")});
         }
 
-        resolution.edges          = std::move(edges);
-        resolution.init_order     = topo.order;
-        resolution.common_headers = std::move(common_headers);
-        resolution.vendor_dirs    = std::move(vendor_dirs);
-        resolution.compile_facts  = std::move(compile_facts);
-        resolution.closed_back    = std::move(closed_back);
-        resolution.selection.direct = selection.direct;
-        resolution.selection.all    = std::move(closure);
-        resolution.is_valid         = !resolution.diagnostics.has_error() && topo.is_ok;
+        resolution.edges             = std::move(edges);
+        resolution.init_order        = topo.order;
+        resolution.dependency_groups = std::move(dependency_groups);
+        resolution.common_headers    = std::move(common_headers);
+        resolution.vendor_dirs       = std::move(vendor_dirs);
+        resolution.compile_facts     = std::move(compile_facts);
+        resolution.closed_back       = std::move(closed_back);
+        resolution.selection.direct  = selection.direct;
+        resolution.selection.all     = std::move(closure);
+        resolution.is_valid          = !resolution.diagnostics.has_error() && topo.is_ok;
         return resolution;
     }
 } // namespace ID::Project

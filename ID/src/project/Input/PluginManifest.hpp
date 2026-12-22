@@ -19,7 +19,9 @@
  *  不变量：
  *  1. 十项字段逐项校验，未知字段一律拒绝（`skills/id-kernel/SKILL.md` 第 6 节第 2 步）；缺任一必填字段
  *     即失败，不存在"默认补空数组"的宽容读取。
- *  2. `name` 必须等于所在目录名；`dependencies` 不得含自身或 `Common`；`requirements` 最多 1 项。
+ *  2. `name` 必须等于所在目录名；`dependencies` 的字符串项是必选上游、字符串数组项是至少选一的依赖组
+ *     （只允许一层、组长度 >= 2、组内不得嵌套数组）；两者都不得含自身或 `Common`，同一清单内插件名
+ *     整表不得重复（组内、跨组、组与必选之间）；`requirements` 最多 1 项。
  *  3. `header_dirs` 的条目种类由条目之间的包含关系判定：落在同一清单另一个条目之下的为单文件条目，
  *     其余为目录条目——解析层不访问磁盘，无法用文件类型判别。
  *  4. `manifest_digest` 覆盖清单原始字节（含缩进），作者改格式也会改变 generation 身份。
@@ -69,23 +71,33 @@ namespace ID::Project
     };
 
     /**
+     *  一个依赖组：`dependencies` 的字符串数组项，组内至少选一个成员（`skills/id-plugin/SKILL.md` 第 4.2 节）。
+     *  组不扩张闭包、不自动补齐；成员名单保持清单书写顺序，解析层只判语法与自洽。
+     */
+    struct DependencyGroup
+    {
+        std::vector<std::string> members = {};   // 组成员插件名，长度 >= 2，整表内不得重复
+    };
+
+    /**
      *  一份清单的只读快照：解析后不再回读源文件。
      */
     struct PluginManifest
     {
-        std::string                     name            = {};
-        std::vector<std::string>        dependencies    = {};
-        Requirement                     requirement     = Requirement::Any;
-        std::vector<HeaderDirEntry>     header_dirs     = {};
-        std::vector<std::string>        common_headers  = {};   // 相对 IDPlugin/Common
-        std::vector<std::string>        source_dirs     = {};
-        std::vector<std::string>        vendor_dirs     = {};
-        std::vector<SharedVendor>       shared_vendors  = {};
-        std::vector<std::string>        files           = {};
-        std::vector<ManifestOption>     options         = {};
+        std::string                     name              = {};
+        std::vector<std::string>        dependencies      = {};   // 必选上游（字符串项）
+        std::vector<DependencyGroup>    dependency_groups = {};   // 依赖组（字符串数组项），保持书写顺序
+        Requirement                     requirement       = Requirement::Any;
+        std::vector<HeaderDirEntry>     header_dirs       = {};
+        std::vector<std::string>        common_headers    = {};   // 相对 IDPlugin/Common
+        std::vector<std::string>        source_dirs       = {};
+        std::vector<std::string>        vendor_dirs       = {};
+        std::vector<SharedVendor>       shared_vendors    = {};
+        std::vector<std::string>        files             = {};
+        std::vector<ManifestOption>     options           = {};
 
-        std::string                     source_root     = {};   // 插件根相对工程根，如 "IDPlugin/IDJson"
-        std::string                     manifest_digest = {};   // 清单原始字节摘要（小写十六进制）
+        std::string                     source_root       = {};   // 插件根相对工程根，如 "IDPlugin/IDJson"
+        std::string                     manifest_digest   = {};   // 清单原始字节摘要（小写十六进制）
     };
 
     /**
@@ -104,11 +116,14 @@ namespace ID::Project
      *  @param directory_name 清单所在目录名，必须等于清单 `name`
      *  @return 解析结果；失败时 diagnostic 的 actual 写明原始忽略原因
      *  @note 判定范围：缺必填字段、类型不符、顶层非对象、未知字段、name 与目录名不符、
-     *        dependencies 含自身或 "Common"、requirements 取值不在取值集或长度 > 1、header_dirs 条目
+     *        dependencies 元素既非字符串也非字符串数组、依赖组长度为 0 或 1、组内含嵌套数组或非字符串元素、
+     *        dependencies（含依赖组成员）含空串/自身/"Common"、同一清单内插件名重复（组内、跨组、
+     *        组与必选之间）、requirements 取值不在取值集或长度 > 1、header_dirs 条目
      *        为绝对路径/含 '..'/为空、单文件条目的父目录条目不存在、common_headers 与其它条目同一条
      *        相对形态校验（空、绝对路径、盘符、含 '..' 一律失败）且不得是目录形态、
      *        shared_vendors[].dir 含分隔符或为 ".."、target 为空串、options 的各项规则
-     *        （`name` 空串与非法字符同样按 `^[A-Z][A-Z0-9_]*$` 失败）
+     *        （`name` 空串与非法字符同样按 `^[A-Z][A-Z0-9_]*$` 失败）、`links_when_on` 的目标必须出现在
+     *        该清单的 `dependencies` 中（必选上游或依赖组成员）
      *  @note 不访问磁盘、不判断条目是否存在
      */
     ManifestParse parse_manifest(std::string_view bytes, std::string_view directory_name);

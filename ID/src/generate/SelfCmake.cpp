@@ -127,8 +127,9 @@ namespace ID::Generate
         };
 
         // ---------- IDPlugin：本表建模的四份文件之一（另三份为 IDJson、IDLog、IDWindow），只建模 INTERFACE 目标；
-        // add_subdirectory 登记四条（IDLog、IDJson、IDWindow、IDMath）；IDMath 的构建清单由 `cmake-developer` 手写维护、
-        // 不在本表生成集合内 ----------
+        // add_subdirectory 登记十条（IDLog、IDJson、IDWindow、IDMath、IDPhysics、IDAsset、IDRendererRHI、
+        // IDRendererOpenGL、IDGameWorld、IDGameWorldECS）；除本表建模的 IDLog、IDJson、IDWindow，其余七个插件的
+        // 构建清单由 `cmake-developer` 手写维护、不在本表生成集合内 ----------
 
         constexpr OptionRow kIdPluginOptions[]
         {
@@ -147,10 +148,14 @@ namespace ID::Generate
             IncludeRow{CMake::Scope::Interface, "${CMAKE_CURRENT_SOURCE_DIR}/Common", false},
         };
 
-        // 子目录的 CMakeLists 由各自的表行建模（IDMath 的构建清单由 `cmake-developer` 手写维护、不在本表生成集合内），
-        // 这里只登记第 13 项的 add_subdirectory；登记顺序按依赖方向排列：
-        // `IDLog` 先接入，链接它的 `IDJson` 与 `IDWindow` 排在其后
-        constexpr std::string_view kIdPluginSubdirectories[]{"IDLog", "IDJson", "IDWindow", "IDMath"};
+        // 子目录的 CMakeLists 由各自的表行建模，或由 `cmake-developer` 手写维护而不在本表生成集合内（IDMath 与
+        // 其后的六个插件）；这里只登记第 13 项的 add_subdirectory，登记顺序按依赖方向排列：
+        // `IDLog` 最先接入，链接它的 `IDJson` 与 `IDWindow` 排在其后，其后按下游依赖逐层排开
+        constexpr std::string_view kIdPluginSubdirectories[]
+        {
+            "IDLog", "IDJson", "IDWindow", "IDMath", "IDPhysics", "IDAsset",
+            "IDRendererRHI", "IDRendererOpenGL", "IDGameWorld", "IDGameWorldECS",
+        };
 
         // ---------- IDJson：固定静态库 + 日志桥开关的两个条件宏与一个条件链接 ----------
 

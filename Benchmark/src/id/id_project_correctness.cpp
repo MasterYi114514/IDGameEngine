@@ -42,6 +42,11 @@ namespace ID::Bench
                    "「返回 0 但产物缺失」的 artifact_missing 窗口（`id.project.i5`）因本机 mingw32-make 会重新链接"
                    "而不可构造，登记 Uncovered，产物判定逻辑由 i6 的 no-op 用例与 artifact 路径断言覆盖");
 
+        ReportLine("config (id.project): 依赖组用例 = G1–G11 用合成插件 IDGameWorld / IDGameWorldECS（依赖组 "
+                   "[IDRendererRHI, IDRendererOpenGL] + 必选上游 IDLog、IDMath）、两个渲染器、IDLog（带清单选项 "
+                   "ENABLE_TRACE）与 IDHost 写在各用例的 engine/IDPlugin/；只出正确性判定，build --check 只核对 "
+                   "configure 参数，不重复真实编译，不写任何性能指标");
+
         if (ID::Bench::IdProject::SessionRoot().empty())
         {
             Uncovered("id.project.all", "构建未注入 BENCHMARK_TEMP_DIR，无法建立隔离夹具根；不猜路径");
@@ -61,6 +66,7 @@ namespace ID::Bench
         IdProjectCasesH();
         IdProjectCasesI();
         IdProjectCasesJKLMN();
+        IdProjectCasesDependencyGroups();
 
         ID::Bench::IdProject::EndIdProjectSession();
     }

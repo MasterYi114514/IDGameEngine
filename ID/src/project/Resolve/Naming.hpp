@@ -35,6 +35,8 @@ namespace ID::Project
      *
      *  `option_vars`、`option_defines`、`option_descriptions` 三者**同长度、同序**：下标对应同一个选项，
      *  顺序按**选项名**的 UTF-8 字节序（不是宏名）。某选项未声明 `defines` 时 `option_defines` 该位为空串。
+     *  三个列表覆盖闭包内有效选择的全部选项：清单 `options` 元素与依赖组派生的 `ENABLE_<MEMBER_UPPER>`
+     *  开关（派生开关的宏名为 `ID_<TAG>_ENABLE_<MEMBER_UPPER>`，说明串取有效选择里的派生文本）。
      */
     struct PluginNaming
     {

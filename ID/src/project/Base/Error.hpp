@@ -12,7 +12,7 @@
  *
  *  不变量：
  *  1. 一个类别只映一个退出码，exit_mapping 是唯一映射表；调用点不得写死退出码数字。
- *  2. 类别取值与 spec §13.2 的诊断类别表逐条对应（38 类），to_identifier 返回 spec 的 snake_case
+ *  2. 类别取值与 spec §13.2 的诊断类别表逐条对应（39 类），to_identifier 返回 spec 的 snake_case
  *     稳定标识（脚本按它断言），枚举名与标识各改一头即破坏脚本契约。
  *  3. `check_diff` 不是类别：计划只有变更、没有冲突时的差异码 6 由 Diagnostic.hpp 的 has_plan_diff
  *     表达，因此本枚举没有该取值。
@@ -50,38 +50,39 @@ namespace ID::Project
         PluginDuplicate                = 12,
         PluginUnknown                  = 13,
         DependencyCycle                = 14,
-        RequirementConflict            = 15,
-        OptionUnknown                  = 16,
-        OptionValueInvalid             = 17,
-        AssetMissing                   = 18,
-        PluginAssetIncomplete          = 19,
-        PathOutsideProject             = 20,
-        CmakeNameConflict              = 21,
-        StaleGenerated                 = 22,
+        DependencyGroupUnselected      = 15,
+        RequirementConflict            = 16,
+        OptionUnknown                  = 17,
+        OptionValueInvalid             = 18,
+        AssetMissing                   = 19,
+        PluginAssetIncomplete          = 20,
+        PathOutsideProject             = 21,
+        CmakeNameConflict              = 22,
+        StaleGenerated                 = 23,
         // 退出码 2：写入、所有权、记录、恢复、并发
-        WriterConflict                 = 23,
-        UnmanagedContent               = 24,
-        ChangedSincePlan               = 25,
-        WriteFailed                    = 26,
-        RecoveryConflict               = 27,
-        RecordInvalid                  = 28,
-        SnapshotUnstable               = 29,
+        WriterConflict                 = 24,
+        UnmanagedContent               = 25,
+        ChangedSincePlan               = 26,
+        WriteFailed                    = 27,
+        RecoveryConflict               = 28,
+        RecordInvalid                  = 29,
+        SnapshotUnstable               = 30,
         // 退出码 4：构建
-        BuildEnvironmentUnsupported    = 30,
-        BuildInvokeFailed              = 31,
-        BuildFailed                    = 32,
-        ArtifactMissing                = 33,
+        BuildEnvironmentUnsupported    = 31,
+        BuildInvokeFailed              = 32,
+        BuildFailed                    = 33,
+        ArtifactMissing                = 34,
         // 退出码 5：清理阻断
-        CleanupBlocked                 = 34,
+        CleanupBlocked                 = 35,
         // 无退出映射（warn）
-        RegistryMarkerStale            = 35,
-        PluginConfigInvalid            = 36,
-        DependencyUnknown              = 37,
+        RegistryMarkerStale            = 36,
+        PluginConfigInvalid            = 37,
+        DependencyUnknown              = 38,
     };
 
     // 类别数量是诊断契约的一部分：新增或删除类别时同步改 spec §13.2、本断言与 to_identifier 的分支
-    static_assert(static_cast<std::uint8_t>(ProjectCategory::DependencyUnknown) == 37,
-                  "ProjectCategory 必须连续覆盖 spec §13.2 的 38 个类别：35 个有退出映射，"
+    static_assert(static_cast<std::uint8_t>(ProjectCategory::DependencyUnknown) == 38,
+                  "ProjectCategory 必须连续覆盖 spec §13.2 的 39 个类别：36 个有退出映射，"
                   "RegistryMarkerStale/PluginConfigInvalid/DependencyUnknown 三类 warn 无退出映射"
                   "（check_diff 不是类别）");
 

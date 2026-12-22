@@ -35,7 +35,12 @@ namespace ID::Project
 
         bool is_option_source_text(std::string_view text) noexcept
         {
-            return text == "explicit" || text == "default";
+            return text == "explicit" || text == "default" || text == "dependency_group";
+        }
+
+        bool is_dependency_group_source_text(std::string_view text) noexcept
+        {
+            return text == "direct" || text == "closure" || text == "unselected";
         }
 
         bool is_stage_text(std::string_view text) noexcept
@@ -88,6 +93,20 @@ namespace ID::Project
             emitter.key("version");
             emitter.append_string(snapshot.version);
             append_string_array(emitter, "dependencies", snapshot.dependencies);
+
+            emitter.key("dependency_groups");
+            emitter.begin_array();
+            for (const ResolvedDependencyGroupSnapshot& group : snapshot.dependency_groups)
+            {
+                emitter.begin_array();
+                for (const std::string& member : group.members)
+                {
+                    emitter.append_string(member);
+                }
+                emitter.end_array();
+            }
+            emitter.end_array();
+
             append_string_array(emitter, "requirements", snapshot.requirements);
 
             emitter.key("options");
@@ -95,6 +114,43 @@ namespace ID::Project
             for (const ResolvedOptionSnapshot& option : snapshot.options)
             {
                 write_option_snapshot(emitter, option);
+            }
+            emitter.end_array();
+            emitter.end_object();
+        }
+
+        void write_dependency_switch(JsonEmitter& emitter, const ResolvedDependencySwitch& item)
+        {
+            emitter.begin_object();
+            emitter.key("member");
+            emitter.append_string(item.member);
+            emitter.key("is_enabled");
+            emitter.append_bool(item.is_enabled);
+            emitter.key("source");
+            emitter.append_string(item.source);
+            emitter.key("option_var");
+            emitter.append_string(item.option_var);
+            emitter.key("option_value");
+            emitter.append_string(item.option_value);
+            emitter.key("macro");
+            emitter.append_string(item.macro);
+            emitter.key("macro_value");
+            emitter.append_string(item.macro_value);
+            emitter.end_object();
+        }
+
+        void write_dependency_group(JsonEmitter& emitter, const ResolvedDependencyGroup& group)
+        {
+            emitter.begin_object();
+            emitter.key("plugin");
+            emitter.append_string(group.plugin);
+            append_string_array(emitter, "members", group.members);
+            append_string_array(emitter, "enabled", group.enabled);
+            emitter.key("switches");
+            emitter.begin_array();
+            for (const ResolvedDependencySwitch& item : group.switches)
+            {
+                write_dependency_switch(emitter, item);
             }
             emitter.end_array();
             emitter.end_object();
@@ -228,6 +284,47 @@ namespace ID::Project
             reader.read_string("version", out.version);
             reader.read_string_array("dependencies", out.dependencies);
             reader.read_string_array("requirements", out.requirements);
+
+            // 旧版记录没有 dependency_groups 字段：缺键按空集合回填，不报错
+            if (const ID::Json::JsonValue* groups = reader.find("dependency_groups"))
+            {
+                if (!groups->is_array())
+                {
+                    reader.issue("dependency_groups", "数组（旧记录可缺该字段）", json_type_name(groups->type()));
+                }
+                else
+                {
+                    const std::string base = reader.child("dependency_groups");
+                    out.dependency_groups.reserve(groups->size());
+                    for (std::size_t group_index = 0; group_index < groups->size(); ++group_index)
+                    {
+                        const ID::Json::JsonValue& group_value = (*groups)[group_index];
+                        const std::string group_path = base + "[" + to_decimal(group_index) + "]";
+                        if (!group_value.is_array())
+                        {
+                            issues.push_back(FieldIssue{group_path, "string[]（依赖组成员名单）",
+                                                        std::string(json_type_name(group_value.type()))});
+                            continue;
+                        }
+
+                        ResolvedDependencyGroupSnapshot group;
+                        group.members.reserve(group_value.size());
+                        for (std::size_t member_index = 0; member_index < group_value.size(); ++member_index)
+                        {
+                            const ID::Json::JsonValue& member = group_value[member_index];
+                            if (!member.is_string())
+                            {
+                                issues.push_back(FieldIssue{
+                                    group_path + "[" + to_decimal(member_index) + "]", "插件名字符串",
+                                    std::string(json_type_name(member.type()))});
+                                continue;
+                            }
+                            group.members.emplace_back(member.as_string());
+                        }
+                        out.dependency_groups.push_back(std::move(group));
+                    }
+                }
+            }
 
             const ID::Json::JsonValue* options = reader.read_array("options");
             if (options == nullptr)
@@ -371,6 +468,14 @@ namespace ID::Project
         }
         emitter.end_array();
 
+        emitter.key("dependency_groups");
+        emitter.begin_array();
+        for (const ResolvedDependencyGroup& group : record.dependency_groups)
+        {
+            write_dependency_group(emitter, group);
+        }
+        emitter.end_array();
+
         append_string_array(emitter, "init_order", record.init_order);
 
         emitter.key("targets");
@@ -466,6 +571,52 @@ namespace ID::Project
                 edge_reader.read_string("to", edge.to);
                 edge_reader.read_string_array("controlling_options", edge.controlling_options);
                 record.edges.push_back(std::move(edge));
+            }
+        }
+
+        // 旧版记录没有 dependency_groups 字段：缺键按空集合回填，不报错
+        if (const ID::Json::JsonValue* groups = reader.find("dependency_groups"))
+        {
+            if (!groups->is_array())
+            {
+                reader.issue("dependency_groups", "数组（旧记录可缺该字段）", json_type_name(groups->type()));
+            }
+            else
+            {
+                const std::string base = reader.child("dependency_groups");
+                record.dependency_groups.reserve(groups->size());
+                for (std::size_t index = 0; index < groups->size(); ++index)
+                {
+                    const ID::Json::JsonValue& element = (*groups)[index];
+                    const std::string group_path = base + "[" + to_decimal(index) + "]";
+                    JsonObjectReader group_reader(element, group_path, issues);
+                    ResolvedDependencyGroup group;
+                    group_reader.read_string("plugin", group.plugin);
+                    group_reader.read_string_array("members", group.members);
+                    group_reader.read_string_array("enabled", group.enabled);
+
+                    if (const ID::Json::JsonValue* switches = group_reader.read_array("switches"))
+                    {
+                        group.switches.reserve(switches->size());
+                        for (std::size_t switch_index = 0; switch_index < switches->size(); ++switch_index)
+                        {
+                            JsonObjectReader switch_reader((*switches)[switch_index],
+                                                           group_path + ".switches[" + to_decimal(switch_index)
+                                                               + "]",
+                                                           issues);
+                            ResolvedDependencySwitch item;
+                            switch_reader.read_string("member", item.member);
+                            switch_reader.read_bool("is_enabled", item.is_enabled);
+                            switch_reader.read_string("source", item.source);
+                            switch_reader.read_string("option_var", item.option_var);
+                            switch_reader.read_string("option_value", item.option_value);
+                            switch_reader.read_string("macro", item.macro);
+                            switch_reader.read_string("macro_value", item.macro_value);
+                            group.switches.push_back(std::move(item));
+                        }
+                    }
+                    record.dependency_groups.push_back(std::move(group));
+                }
             }
         }
 
@@ -615,7 +766,8 @@ namespace ID::Project
                 if (!is_option_source_text(entry.option_sources[option]))
                 {
                     issues.push_back(FieldIssue{field + ".option_sources[" + to_decimal(option) + "]",
-                                                "\"explicit\" 或 \"default\"", entry.option_sources[option]});
+                                                "\"explicit\" / \"default\" / \"dependency_group\"",
+                                                entry.option_sources[option]});
                 }
             }
         }
@@ -626,6 +778,118 @@ namespace ID::Project
             if (record.edges[index].from.empty() || record.edges[index].to.empty())
             {
                 issues.push_back(FieldIssue{field, "from/to 非空", "空串"});
+            }
+        }
+
+        // 校验快照里的依赖组：成员名单至少 2 项且名字非空
+        for (std::size_t index = 0; index < record.snapshot.size(); ++index)
+        {
+            const std::string field = "resolved.snapshot[" + to_decimal(index) + "].dependency_groups";
+            const ResolvedManifestSnapshot& snapshot = record.snapshot[index];
+            for (std::size_t group = 0; group < snapshot.dependency_groups.size(); ++group)
+            {
+                const std::string group_field = field + "[" + to_decimal(group) + "]";
+                const ResolvedDependencyGroupSnapshot& entry = snapshot.dependency_groups[group];
+                if (entry.members.size() < 2)
+                {
+                    issues.push_back(FieldIssue{group_field, "至少 2 个插件名",
+                                                to_decimal(entry.members.size()) + " 项"});
+                }
+                for (std::size_t member = 0; member < entry.members.size(); ++member)
+                {
+                    if (entry.members[member].empty())
+                    {
+                        issues.push_back(FieldIssue{group_field + "[" + to_decimal(member) + "]",
+                                                    "非空插件名", "空串"});
+                    }
+                }
+            }
+        }
+
+        // 依赖组记录：声明方非空、成员与成员开关同长同序、来源与取值自洽、enabled 等于已启用序列
+        for (std::size_t index = 0; index < record.dependency_groups.size(); ++index)
+        {
+            const std::string field = "resolved.dependency_groups[" + to_decimal(index) + "]";
+            const ResolvedDependencyGroup& group = record.dependency_groups[index];
+            if (group.plugin.empty())
+            {
+                issues.push_back(FieldIssue{field + ".plugin", "非空插件名", "空串"});
+            }
+            if (group.members.size() < 2)
+            {
+                issues.push_back(FieldIssue{field + ".members", "至少 2 个插件名",
+                                            to_decimal(group.members.size()) + " 项"});
+            }
+            for (std::size_t member = 0; member < group.members.size(); ++member)
+            {
+                if (group.members[member].empty())
+                {
+                    issues.push_back(FieldIssue{field + ".members[" + to_decimal(member) + "]", "非空插件名",
+                                                "空串"});
+                }
+            }
+            if (group.switches.size() != group.members.size())
+            {
+                issues.push_back(FieldIssue{field + ".switches", "与 members 同长",
+                                            to_decimal(group.switches.size()) + " 项"});
+            }
+
+            std::vector<std::string> enabled_expected;
+            for (std::size_t switch_index = 0; switch_index < group.switches.size(); ++switch_index)
+            {
+                const std::string switch_field = field + ".switches[" + to_decimal(switch_index) + "]";
+                const ResolvedDependencySwitch& item = group.switches[switch_index];
+                if (item.member.empty())
+                {
+                    issues.push_back(FieldIssue{switch_field + ".member", "非空插件名", "空串"});
+                }
+                else if (switch_index < group.members.size() && item.member != group.members[switch_index])
+                {
+                    issues.push_back(FieldIssue{switch_field + ".member", "与 members 同序",
+                                                item.member + "（该位应为 "
+                                                    + group.members[switch_index] + "）"});
+                }
+                if (item.option_var.empty())
+                {
+                    issues.push_back(FieldIssue{switch_field + ".option_var", "非空选项变量名", "空串"});
+                }
+                if (item.macro.empty())
+                {
+                    issues.push_back(FieldIssue{switch_field + ".macro", "非空宏名", "空串"});
+                }
+                if (!is_dependency_group_source_text(item.source))
+                {
+                    issues.push_back(FieldIssue{switch_field + ".source",
+                                                "\"direct\" / \"closure\" / \"unselected\"", item.source});
+                }
+
+                const bool is_selected = item.source == "direct" || item.source == "closure";
+                if (item.is_enabled != is_selected)
+                {
+                    issues.push_back(FieldIssue{switch_field + ".is_enabled",
+                                                "与 source 一致（direct/closure 为真，unselected 为假）",
+                                                item.is_enabled ? "true" : "false"});
+                }
+                if (item.option_value != (is_selected ? "ON" : "OFF"))
+                {
+                    issues.push_back(FieldIssue{switch_field + ".option_value", is_selected ? "\"ON\"" : "\"OFF\"",
+                                                item.option_value});
+                }
+                if (item.macro_value != (is_selected ? "1" : "0"))
+                {
+                    issues.push_back(FieldIssue{switch_field + ".macro_value", is_selected ? "\"1\"" : "\"0\"",
+                                                item.macro_value});
+                }
+                if (is_selected)
+                {
+                    enabled_expected.push_back(item.member);
+                }
+            }
+
+            if (group.enabled != enabled_expected)
+            {
+                issues.push_back(FieldIssue{field + ".enabled", "等于 source 为 direct/closure 的成员序列",
+                                            to_decimal(group.enabled.size()) + " 项"});
             }
         }
 

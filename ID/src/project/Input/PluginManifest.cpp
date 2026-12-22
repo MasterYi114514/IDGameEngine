@@ -103,6 +103,97 @@ namespace ID::Project
             return child[ancestor.size()] == '/';
         }
 
+        // `dependencies`：混合数组，字符串 = 必选上游，字符串数组 = 依赖组（`skills/id-plugin` 第 4.2 节）。
+        // 组只允许一层、长度 >= 2、元素为非空字符串；整表插件名（含组内、跨组、组与必选之间）不得重复。
+        void read_dependencies(JsonObjectReader& reader, PluginManifest& manifest)
+        {
+            constexpr std::string_view kDependenciesExpected = "混合数组（字符串 = 必选上游，字符串数组 = 依赖组）";
+            const ID::Json::JsonValue*  raw                  = reader.find("dependencies");
+            if (raw == nullptr)
+            {
+                reader.issue("dependencies", kDependenciesExpected, "缺失");
+                return;
+            }
+            if (!raw->is_array())
+            {
+                reader.issue("dependencies", kDependenciesExpected, json_type_name(raw->type()));
+                return;
+            }
+
+            std::vector<std::string> seen_names;
+            const auto register_name = [&](const std::string& name, const std::string& key)
+            {
+                if (name.empty())
+                {
+                    reader.issue(key, "非空插件名", "空串");
+                    return;
+                }
+                if (name == manifest.name)
+                {
+                    reader.issue(key, "不含自身", manifest.name);
+                }
+                else if (name == "Common")
+                {
+                    reader.issue(key, "不含 Common（Common 经 common_headers 表达）", name);
+                }
+
+                for (const std::string& existing : seen_names)
+                {
+                    if (existing == name)
+                    {
+                        reader.issue(key, "同一清单内插件名不得重复（组内、跨组、组与必选之间）", name + " 重复");
+                        break;
+                    }
+                }
+                seen_names.push_back(name);
+            };
+
+            for (std::size_t index = 0; index < raw->size(); ++index)
+            {
+                const ID::Json::JsonValue& element      = (*raw)[index];
+                const std::string          element_key  = "dependencies[" + to_decimal(index) + "]";
+
+                if (element.is_string())
+                {
+                    std::string name(element.as_string());
+                    manifest.dependencies.push_back(name);
+                    register_name(name, element_key);
+                    continue;
+                }
+
+                if (!element.is_array())
+                {
+                    reader.issue(element_key, "字符串（必选上游）或字符串数组（依赖组）",
+                                 json_type_name(element.type()));
+                    continue;
+                }
+
+                DependencyGroup group;
+                if (element.size() < 2)
+                {
+                    reader.issue(element_key, "依赖组至少 2 个插件名（单元素组写成普通字符串）",
+                                 element.size() == 0 ? std::string("空数组") : std::string("1 项"));
+                }
+                for (std::size_t member = 0; member < element.size(); ++member)
+                {
+                    const ID::Json::JsonValue& item      = element[member];
+                    const std::string          item_key  = element_key + "[" + to_decimal(member) + "]";
+                    if (!item.is_string())
+                    {
+                        reader.issue(item_key, "插件名字符串（依赖组不得嵌套数组）",
+                                     item.is_array() ? std::string("数组")
+                                                     : std::string(json_type_name(item.type())));
+                        continue;
+                    }
+
+                    std::string name(item.as_string());
+                    group.members.push_back(name);
+                    register_name(name, item_key);
+                }
+                manifest.dependency_groups.push_back(std::move(group));
+            }
+        }
+
         // 清单元数据读取：先按十项字段读，再统一做交叉校验
         void read_manifest_fields(const ID::Json::JsonValue& root, std::vector<FieldIssue>& issues,
                                   PluginManifest& manifest)
@@ -110,7 +201,7 @@ namespace ID::Project
             JsonObjectReader reader(root, kManifestSubject, issues);
 
             reader.read_string("name", manifest.name);
-            reader.read_string_array("dependencies", manifest.dependencies);
+            read_dependencies(reader, manifest);
             reader.read_string_array("common_headers", manifest.common_headers);
             reader.read_string_array("source_dirs", manifest.source_dirs);
             reader.read_string_array("vendor_dirs", manifest.vendor_dirs);
@@ -219,23 +310,8 @@ namespace ID::Project
                 }
             }
 
-            // 交叉校验：名字、依赖自洽、选项重名、links_when_on ⊆ dependencies
-            for (const std::string& dependency : manifest.dependencies)
-            {
-                if (dependency.empty())
-                {
-                    reader.issue("dependencies", "非空插件名", "空串");
-                }
-                else if (dependency == manifest.name)
-                {
-                    reader.issue("dependencies", "不含自身", manifest.name);
-                }
-                else if (dependency == "Common")
-                {
-                    reader.issue("dependencies", "不含 Common（Common 经 common_headers 表达）", dependency);
-                }
-            }
-
+            // 交叉校验：选项重名、links_when_on 的目标必须出现在清单 dependencies 中
+            // （必选上游与依赖组成员都在 dependencies 里，两条来源同等对待）
             for (std::size_t left = 0; left < manifest.options.size(); ++left)
             {
                 for (std::size_t right = left + 1; right < manifest.options.size(); ++right)
@@ -248,20 +324,33 @@ namespace ID::Project
                 }
             }
 
+            const auto is_declared_dependency = [&manifest](std::string_view name) noexcept
+            {
+                for (const std::string& dependency : manifest.dependencies)
+                {
+                    if (std::string_view(dependency) == name)
+                    {
+                        return true;
+                    }
+                }
+                for (const DependencyGroup& group : manifest.dependency_groups)
+                {
+                    for (const std::string& member : group.members)
+                    {
+                        if (std::string_view(member) == name)
+                        {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            };
+
             for (const ManifestOption& option : manifest.options)
             {
                 for (const std::string& upstream : option.links_when_on)
                 {
-                    bool is_declared = false;
-                    for (const std::string& dependency : manifest.dependencies)
-                    {
-                        if (dependency == upstream)
-                        {
-                            is_declared = true;
-                            break;
-                        }
-                    }
-                    if (!is_declared)
+                    if (!is_declared_dependency(upstream))
                     {
                         reader.issue("options", "links_when_on ⊆ dependencies",
                                      option.name + " 引用了未声明的 " + upstream);

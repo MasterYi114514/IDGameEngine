@@ -227,7 +227,8 @@ namespace ID::Project
      *  @brief 只校验单份 `resolved` 的自洽性（写入前与读取后）
      *  @return 任一不符给 record_invalid（码 2），对象写明字段；自洽时为空
      *  @note 检查项：schema_version、规则标识非空、generation/摘要形态、`limitations` 首条固定值、
-     *        保留集含根 `CMakeLists.txt`、选择条目的选项数组同长、边与目标条目的对象非空
+     *        保留集含根 `CMakeLists.txt`、选择条目的选项数组同长、边与目标条目的对象非空、快照与顶层
+     *        依赖组记录的成员/启用/来源/派生开关取值自洽
      */
     std::optional<ProjectDiagnostic> check_resolved_self(const ResolvedRecord& record);
 

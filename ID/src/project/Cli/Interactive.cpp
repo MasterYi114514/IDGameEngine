@@ -106,7 +106,7 @@ namespace ID::Project
 
         std::string make_dependency_text(const PluginManifest& manifest)
         {
-            if (manifest.dependencies.empty())
+            if (manifest.dependencies.empty() && manifest.dependency_groups.empty())
             {
                 return std::string("无");
             }
@@ -120,10 +120,28 @@ namespace ID::Project
                 }
                 text.append(dependency);
             }
+            for (const DependencyGroup& group : manifest.dependency_groups)
+            {
+                if (!text.empty())
+                {
+                    text.append("、");
+                }
+                text.append("依赖组（至少选一）[");
+                for (std::size_t index = 0; index < group.members.size(); ++index)
+                {
+                    if (index != 0)
+                    {
+                        text.append(" | ");
+                    }
+                    text.append(group.members[index]);
+                }
+                text.append("]");
+            }
             return text;
         }
 
-        // 闭包补齐：选中下游即自动勾选上游（按清单 dependencies 递归），结果按插件名排序
+        // 闭包补齐：选中下游即自动勾选上游（只沿清单 dependencies 的必选字符串项递归），结果按插件名排序。
+        // 依赖组不自动补齐、不代选成员：组内成员必须由用户在序号列表里显式选中，工具不按书写或目录顺序挑选
         void add_with_dependencies(const PluginCatalog& catalog, std::string_view name,
                                   std::vector<std::string>& selected)
         {

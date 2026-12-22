@@ -1,0 +1,19 @@
+{
+    "name": "IDGameWorld",
+    "dependencies": [
+        "IDLog",
+        "IDMath",
+        "IDPhysics",
+        "IDWindow",
+        "IDAsset",
+        [ "IDRendererRHI", "IDRendererOpenGL" ]
+    ],
+    "requirements": [ "STATIC_ONLY" ],
+    "header_dirs": [ "include" ],
+    "common_headers": [ "Core/Core.hpp" ],
+    "source_dirs": [ "src" ],
+    "vendor_dirs": [],
+    "shared_vendors": [],
+    "files": [],
+    "options": []
+}

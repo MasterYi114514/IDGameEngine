@@ -33,7 +33,7 @@
 namespace ID::Project
 {
     // 生成规则标识：生成文本规则、记录 schema 或保留集口径变化时必须提升
-    inline constexpr std::string_view kRulesVersion = "id-project/1";
+    inline constexpr std::string_view kRulesVersion = "id-project/2";
 
     /**
      *  一个交付资产的内容摘要条目。`fragment` 为空表示普通文件条目。

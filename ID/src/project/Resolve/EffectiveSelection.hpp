@@ -36,8 +36,9 @@ namespace ID::Project
      */
     enum class OptionSource : std::uint8_t
     {
-        Explicit = 0,   // plugins.json 显式写出的取值
-        Default  = 1,   // 清单 default
+        Explicit        = 0,   // plugins.json 显式写出的取值
+        Default         = 1,   // 清单 default
+        DependencyGroup = 2,   // 依赖组派生开关（由成员是否在闭包内决定，不是清单 options 元素）
     };
 
     /**
@@ -62,19 +63,22 @@ namespace ID::Project
         std::string                  name           = {};
         Linkage                      linkage        = Linkage::Static;
         LinkageSource                linkage_source = LinkageSource::Requirement;
-        std::vector<EffectiveOption> options        = {};      // 按选项名排序，含清单声明的全部选项
+        std::vector<EffectiveOption> options        = {};      // 按选项名排序；闭包全集额外含依赖组派生开关
         bool                         is_direct      = false;   // 是否由用户直接选择
     };
 
     /**
      *  展开结果。`direct` 是本函数产出的直接选择项；`all` 是闭包全集，由 resolve_closure 在补齐
      *  依赖项后填满（本函数把 `all` 置为与 `direct` 相同，表示"尚未补齐"）。
+     *
+     *  依赖组派生开关只写进 `all` 的插件选项（取值与来源由闭包成员资格决定），`direct` 保持清单
+     *  选项集合不变——首次写出 `plugins.json` 只序列化直接项，派生开关不是清单 `options` 元素。
      */
     struct EffectiveSelection
     {
         std::string                  project_name = {};
         std::vector<EffectivePlugin> direct       = {};      // 直接选择项，按插件名升序
-        std::vector<EffectivePlugin> all          = {};      // 闭包全集，按插件名升序
+        std::vector<EffectivePlugin> all          = {};      // 闭包全集（含依赖组派生开关），按插件名升序
         DiagnosticSet                diagnostics  = {};
         bool                         is_valid     = false;
     };

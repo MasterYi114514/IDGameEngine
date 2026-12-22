@@ -1,0 +1,12 @@
+{
+    "name": "IDPhysics",
+    "dependencies": [ "IDMath", "IDLog" ],
+    "requirements": [],
+    "header_dirs": [ "include" ],
+    "common_headers": [ "Core/Core.hpp" ],
+    "source_dirs": [ "src" ],
+    "vendor_dirs": [],
+    "shared_vendors": [],
+    "files": [],
+    "options": []
+}

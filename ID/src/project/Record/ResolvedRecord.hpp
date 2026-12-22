@@ -19,6 +19,10 @@
  *  5. 记录里不出现计划摘要字段，也不出现构建 profile。
  *  6. `targets[].option_vars` 与 `targets[].option_defines` 同长度同序（按选项名排序），
  *     未声明 `defines` 的选项在 `option_defines` 里是空串占位，不是缺项。
+ *  7. 依赖组记录逐组回答四件事：声明方、组成员清单、本次启用的成员与每个启用成员的来源
+ *     （`direct` / `closure`）、每个成员的派生 option 变量与生效取值、派生宏与取值；未启用成员的
+ *     `source` 写 `unselected`，派生开关取值写 `OFF`、宏取值写 `0`。
+ *  8. 旧版没有 `dependency_groups` 字段的 `resolved.json` 仍可读取：快照与顶层的依赖组都按空集合回填。
  */
 
 namespace ID::Project
@@ -37,16 +41,25 @@ namespace ID::Project
     };
 
     /**
+     *  清单依赖组快照：`dependencies` 的字符串数组项，只记候选成员名单。
+     */
+    struct ResolvedDependencyGroupSnapshot
+    {
+        std::vector<std::string> members = {};   // 组候选成员，保持清单声明顺序
+    };
+
+    /**
      *  一个被选插件的清单元数据快照。
      */
     struct ResolvedManifestSnapshot
     {
-        std::string                          plugin          = {};
-        std::string                          manifest_digest = {};   // 清单原始字节摘要
-        std::string                          version         = {};   // 清单无版本字段：固定空串
-        std::vector<std::string>             dependencies    = {};
-        std::vector<std::string>             requirements    = {};   // 原样保留，"SHARED_ONLY"/"STATIC_ONLY"/空
-        std::vector<ResolvedOptionSnapshot>  options         = {};   // 按选项名排序
+        std::string                                    plugin            = {};
+        std::string                                    manifest_digest   = {};   // 清单原始字节摘要
+        std::string                                    version           = {};   // 清单无版本字段：固定空串
+        std::vector<std::string>                       dependencies      = {};   // 必选上游（字符串项）
+        std::vector<ResolvedDependencyGroupSnapshot>   dependency_groups = {};   // 依赖组（字符串数组项）
+        std::vector<std::string>                       requirements      = {};   // 原样保留，"SHARED_ONLY"/"STATIC_ONLY"/空
+        std::vector<ResolvedOptionSnapshot>            options           = {};   // 按选项名排序
     };
 
     /**
@@ -60,7 +73,7 @@ namespace ID::Project
         bool                       is_direct       = false;
         std::vector<std::string>   option_names    = {};   // 与 option_values / option_sources 同下标
         std::vector<std::string>   option_values   = {};
-        std::vector<std::string>   option_sources  = {};   // "explicit" / "default"
+        std::vector<std::string>   option_sources  = {};   // "explicit" / "default" / "dependency_group"
     };
 
     /**
@@ -71,6 +84,31 @@ namespace ID::Project
         std::string              from                = {};
         std::string              to                  = {};
         std::vector<std::string> controlling_options = {};
+    };
+
+    /**
+     *  依赖组里一个成员的派生开关记录。
+     */
+    struct ResolvedDependencySwitch
+    {
+        std::string member       = {};      // 组成员插件名
+        bool        is_enabled   = false;   // 该成员是否在闭包内
+        std::string source       = {};      // "direct" / "closure" / "unselected"
+        std::string option_var   = {};      // ID<TAG>_ENABLE_<MEMBER_UPPER>
+        std::string option_value = {};      // "ON" / "OFF"
+        std::string macro        = {};      // ID_<TAG>_ENABLE_<MEMBER_UPPER>
+        std::string macro_value  = {};      // "1" / "0"
+    };
+
+    /**
+     *  一个声明方插件的一条依赖组记录：候选、启用成员与逐成员派生开关。
+     */
+    struct ResolvedDependencyGroup
+    {
+        std::string                           plugin   = {};   // 声明方插件
+        std::vector<std::string>              members  = {};   // 组成员清单，保持清单声明顺序
+        std::vector<std::string>              enabled  = {};   // 本次启用的成员，保持成员顺序
+        std::vector<ResolvedDependencySwitch> switches = {};   // 每个候选成员一条，与 members 同序
     };
 
     /**
@@ -157,6 +195,9 @@ namespace ID::Project
 
         // 依赖边（按 (from, to) 排序）
         std::vector<ResolvedEdge> edges = {};
+
+        // 依赖组（按声明方插件名排序，组内保持清单声明顺序）
+        std::vector<ResolvedDependencyGroup> dependency_groups = {};
 
         // 顺序（被依赖者在前）
         std::vector<std::string> init_order = {};

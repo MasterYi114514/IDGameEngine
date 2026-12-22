@@ -133,6 +133,12 @@ namespace ID::Project
                 PluginManifest manifest;
                 manifest.name            = snapshot.plugin;
                 manifest.dependencies    = snapshot.dependencies;
+                for (const ResolvedDependencyGroupSnapshot& group_snapshot : snapshot.dependency_groups)
+                {
+                    DependencyGroup group;
+                    group.members = group_snapshot.members;
+                    manifest.dependency_groups.push_back(std::move(group));
+                }
                 manifest.manifest_digest = snapshot.manifest_digest;
                 manifest.source_root     = std::string(kPluginRoot) + '/' + snapshot.plugin;
 

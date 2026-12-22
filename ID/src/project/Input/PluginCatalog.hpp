@@ -55,7 +55,7 @@ namespace ID::Project
      *  @param id_plugin_root `<工程根>/IDPlugin` 的绝对路径
      *  @return 发现结果；目录不可读时 is_ok 为假且不带条目
      *  @note 只取一级子目录，跳过 `Common` 与 `Vendor`；目录名与清单 `name` 不符按清单非法忽略
-     *  @note 依赖引用检查在全部清单解析完成后进行：引用未发现插件的插件整体进入 ignored
+     *  @note 依赖引用检查在全部清单解析完成后进行：引用未发现插件（含依赖组成员）的插件整体进入 ignored
      */
     PluginCatalog discover_plugins(const std::filesystem::path& id_plugin_root);
 

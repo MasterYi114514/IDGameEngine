@@ -44,6 +44,7 @@ namespace ID::Project
             case ProjectCategory::PluginDuplicate:              return "plugin_duplicate";
             case ProjectCategory::PluginUnknown:                return "plugin_unknown";
             case ProjectCategory::DependencyCycle:              return "dependency_cycle";
+            case ProjectCategory::DependencyGroupUnselected:    return "dependency_group_unselected";
             case ProjectCategory::RequirementConflict:          return "requirement_conflict";
             case ProjectCategory::OptionUnknown:                return "option_unknown";
             case ProjectCategory::OptionValueInvalid:           return "option_value_invalid";
@@ -69,7 +70,7 @@ namespace ID::Project
             case ProjectCategory::DependencyUnknown:            return "dependency_unknown";
         }
 
-        // 38 个类别全部在上表列出；只有用 static_cast 造出域外值时才到达这里。
+        // 39 个类别全部在上表列出；只有用 static_cast 造出域外值时才到达这里。
         // 不把未知取值静默映射成某个具体类别，以免诊断指向错误对象
         return "unknown_category";
     }
@@ -108,6 +109,8 @@ namespace ID::Project
                 return "引用了未发现的插件";
             case ProjectCategory::DependencyCycle:
                 return "依赖闭包成环";
+            case ProjectCategory::DependencyGroupUnselected:
+                return "选中了声明依赖组的插件，但组内没有成员在闭包内";
             case ProjectCategory::RequirementConflict:
                 return "链接方式与插件要求冲突";
             case ProjectCategory::OptionUnknown:
@@ -182,6 +185,7 @@ namespace ID::Project
             case ProjectCategory::PluginDuplicate:
             case ProjectCategory::PluginUnknown:
             case ProjectCategory::DependencyCycle:
+            case ProjectCategory::DependencyGroupUnselected:
             case ProjectCategory::RequirementConflict:
             case ProjectCategory::OptionUnknown:
             case ProjectCategory::OptionValueInvalid:

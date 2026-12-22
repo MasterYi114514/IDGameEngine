@@ -133,14 +133,29 @@ namespace ID::Project
         kept.reserve(entries.size());
         for (CatalogEntry& entry : entries)
         {
-            std::vector<std::string> missing;
+            // 引用来源：必选上游（字符串项）与依赖组成员都必须在发现集合里。
+            // 组内引用未知插件与必选上游引用未知插件同口径：warn dependency_unknown 并忽略引用方插件
+            std::vector<std::pair<std::string, bool>> referenced;
             for (const std::string& dependency : entry.manifest.dependencies)
             {
+                referenced.emplace_back(dependency, false);
+            }
+            for (const DependencyGroup& group : entry.manifest.dependency_groups)
+            {
+                for (const std::string& member : group.members)
+                {
+                    referenced.emplace_back(member, true);
+                }
+            }
+
+            std::vector<std::pair<std::string, bool>> missing;
+            for (const std::pair<std::string, bool>& item : referenced)
+            {
                 const bool is_discovered =
-                    std::find(discovered_names.begin(), discovered_names.end(), dependency) != discovered_names.end();
+                    std::find(discovered_names.begin(), discovered_names.end(), item.first) != discovered_names.end();
                 if (!is_discovered)
                 {
-                    missing.push_back(dependency);
+                    missing.push_back(item);
                 }
             }
 
@@ -150,14 +165,15 @@ namespace ID::Project
                 continue;
             }
 
-            for (const std::string& dependency : missing)
+            for (const std::pair<std::string, bool>& item : missing)
             {
+                const std::string& dependency = item.first;
                 catalog.diagnostics.add(ProjectDiagnostic{
                     ProjectCategory::DependencyUnknown,
                     entry.manifest.name,
                     "dependencies 引用的插件在 IDPlugin/ 下被发现",
-                    "清单引用 " + dependency + "，但 IDPlugin/" + dependency
-                        + " 未被发现（目录不存在或无合法清单）",
+                    std::string(item.second ? "清单的依赖组引用 " : "清单引用 ") + dependency + "，但 IDPlugin/"
+                        + dependency + " 未被发现（目录不存在或无合法清单）",
                     entry.manifest.source_root,
                     std::string("补齐该依赖插件或修正清单的 dependencies；该插件在修正前被忽略")});
             }

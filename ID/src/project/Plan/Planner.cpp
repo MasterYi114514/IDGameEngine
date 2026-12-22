@@ -1157,6 +1157,12 @@ namespace ID::Project
                 snapshot.manifest_digest = entry->manifest.manifest_digest;
                 snapshot.version.clear();
                 snapshot.dependencies = entry->manifest.dependencies;
+                for (const DependencyGroup& group : entry->manifest.dependency_groups)
+                {
+                    ResolvedDependencyGroupSnapshot group_snapshot;
+                    group_snapshot.members = group.members;
+                    snapshot.dependency_groups.push_back(std::move(group_snapshot));
+                }
                 if (entry->manifest.requirement != Requirement::Any)
                 {
                     snapshot.requirements.emplace_back(requirement_text(entry->manifest.requirement));
@@ -1197,9 +1203,17 @@ namespace ID::Project
                 {
                     entry.option_names.emplace_back(option.name);
                     entry.option_values.emplace_back(option.value ? "ON" : "OFF");
-                    entry.option_sources.emplace_back(is_source_written || option.source == OptionSource::Explicit
-                                                          ? "explicit"
-                                                          : "default");
+                    if (option.source == OptionSource::DependencyGroup)
+                    {
+                        // 依赖组派生开关不来自 plugins.json，也不混同清单 default
+                        entry.option_sources.emplace_back("dependency_group");
+                    }
+                    else
+                    {
+                        entry.option_sources.emplace_back(is_source_written || option.source == OptionSource::Explicit
+                                                              ? "explicit"
+                                                              : "default");
+                    }
                 }
                 next_resolved.selection.push_back(std::move(entry));
             }
@@ -1212,6 +1226,73 @@ namespace ID::Project
                 resolved_edge.controlling_options = edge.controlling_options;
                 next_resolved.edges.push_back(std::move(resolved_edge));
             }
+
+            // 依赖组记录：逐组写声明方、候选、启用成员与每个成员的派生开关（名字取命名计划的同下标位）
+            for (const DependencyGroupResolution& group : assembly.resolution.dependency_groups)
+            {
+                ResolvedDependencyGroup resolved_group;
+                resolved_group.plugin  = group.plugin;
+                resolved_group.members = group.members;
+
+                const PluginNaming* naming = nullptr;
+                for (const PluginNaming& candidate : assembly.naming.plugins)
+                {
+                    if (candidate.plugin == group.plugin)
+                    {
+                        naming = &candidate;
+                        break;
+                    }
+                }
+                const EffectivePlugin* effective = nullptr;
+                for (const EffectivePlugin& candidate : assembly.resolution.selection.all)
+                {
+                    if (candidate.name == group.plugin)
+                    {
+                        effective = &candidate;
+                        break;
+                    }
+                }
+
+                for (const DependencyGroupMemberResult& member : group.results)
+                {
+                    ResolvedDependencySwitch item;
+                    item.member       = member.member;
+                    item.is_enabled   = member.is_enabled;
+                    item.source       = !member.is_enabled ? "unselected"
+                                                           : (member.is_direct ? "direct" : "closure");
+                    item.option_value = member.is_enabled ? "ON" : "OFF";
+                    item.macro_value  = member.is_enabled ? "1" : "0";
+
+                    if (naming != nullptr && effective != nullptr)
+                    {
+                        for (std::size_t index = 0; index < effective->options.size(); ++index)
+                        {
+                            if (effective->options[index].name != member.option_name)
+                            {
+                                continue;
+                            }
+                            if (index < naming->option_vars.size())
+                            {
+                                item.option_var = naming->option_vars[index];
+                            }
+                            if (index < naming->option_defines.size())
+                            {
+                                item.macro = naming->option_defines[index];
+                            }
+                            break;
+                        }
+                    }
+
+                    if (member.is_enabled)
+                    {
+                        resolved_group.enabled.push_back(member.member);
+                    }
+                    resolved_group.switches.push_back(std::move(item));
+                }
+
+                next_resolved.dependency_groups.push_back(std::move(resolved_group));
+            }
+
             next_resolved.init_order = assembly.resolution.init_order;
 
             for (const PluginNaming& naming : assembly.naming.plugins)

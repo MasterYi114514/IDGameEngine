@@ -267,7 +267,9 @@ namespace ID::Project
             const CatalogEntry* entry = find_plugin(catalog, plugin.name);
 
             // 三个选项列表按同一份选项名序列逐个填：同长度、同序（选项名 UTF-8 字节序），
-            // 未声明 defines 的选项在该位留空串，生成侧按名字对齐取值、不按下标配对已筛选过的列表
+            // 未声明 defines 的选项在该位留空串，生成侧按名字对齐取值、不按下标配对已筛选过的列表。
+            // 依赖组派生开关不在清单 options 里：宏名与选项变量同前缀规则（`ID_<TAG>_<OPTION>`），
+            // 说明串取有效选择里由声明方与成员名确定性产生的文本
             naming.option_vars.reserve(plugin.options.size());
             naming.option_defines.reserve(plugin.options.size());
             naming.option_descriptions.reserve(plugin.options.size());
@@ -277,9 +279,21 @@ namespace ID::Project
                     entry != nullptr ? find_manifest_option(entry->manifest, option.name) : nullptr;
 
                 naming.option_vars.push_back("ID" + naming.tag + "_" + option.name);
-                naming.option_defines.push_back(declared != nullptr && declared->define.has_value() ? *declared->define
-                                                                                                    : std::string());
-                naming.option_descriptions.push_back(declared != nullptr ? declared->description : std::string());
+                if (declared != nullptr)
+                {
+                    naming.option_defines.push_back(declared->define.has_value() ? *declared->define : std::string());
+                    naming.option_descriptions.push_back(declared->description);
+                }
+                else if (option.source == OptionSource::DependencyGroup)
+                {
+                    naming.option_defines.push_back("ID_" + naming.tag + "_" + option.name);
+                    naming.option_descriptions.push_back(option.description);
+                }
+                else
+                {
+                    naming.option_defines.push_back(std::string());
+                    naming.option_descriptions.push_back(option.description);
+                }
             }
 
             naming.static_macro = "ID_" + naming.tag + "_STATIC";
